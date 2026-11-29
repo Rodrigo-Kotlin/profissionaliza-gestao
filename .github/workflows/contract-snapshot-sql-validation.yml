@@ -1,0 +1,154 @@
+name: Contract Snapshot SQL validation (temporary)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+jobs:
+  sql-validation:
+    name: Apply migrations and run rollback smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      - name: Start ephemeral local Supabase
+        run: supabase start
+
+      - name: Apply all migrations to empty local database
+        run: supabase db reset
+
+      - name: Verify applied migrations and resulting structure
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'migrations=' || count(*) from supabase_migrations.schema_migrations"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'new_migration=' || count(*) from supabase_migrations.schema_migrations where version = '20261129090000'"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'column=' || is_nullable || ':' || column_default from information_schema.columns where table_schema = 'public' and table_name = 'contracts' and column_name = 'courses_snapshot'"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'check=' || count(*) from pg_constraint where conrelid = 'public.contracts'::regclass and conname = 'contracts_courses_snapshot_check' and contype = 'c'"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'trigger=' || count(*) from pg_trigger where tgrelid = 'public.contracts'::regclass and tgname = 'contracts_guard_courses_snapshot' and not tgisinternal"
+
+      - name: Verify validator effective ACL at runtime
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'postgres_execute=' || has_function_privilege('postgres', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'service_role_execute=' || has_function_privilege('service_role', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'authenticated_execute=' || has_function_privilege('authenticated', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'anon_execute=' || has_function_privilege('anon', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'public_execute_acl=' || count(*) from pg_proc p cross join lateral aclexplode(p.proacl) a where p.oid = 'public._validate_contract_courses_snapshot(jsonb)'::regprocedure and a.grantee = 0 and a.privilege_type = 'EXECUTE'"
+          result=$(psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "set role service_role; select public._validate_contract_courses_snapshot('[]'::jsonb); reset role;")
+          echo "service_role_direct_execution=$result"
+          test "$result" = "t"
+
+      - name: Create synthetic fixtures for smoke
+        run: |
+          cat > /tmp/contract_snapshot_fixtures.sql <<'SQL'
+          begin;
+
+          insert into auth.users(id, email, aud, role)
+          values
+            ('11111111-1111-4111-8111-111111111111', 'ci-owner@invalid.local', 'authenticated', 'authenticated'),
+            ('22222222-2222-4222-8222-222222222222', 'ci-nonowner@invalid.local', 'authenticated', 'authenticated'),
+            ('33333333-3333-4333-8333-333333333333', 'ci-noperm@invalid.local', 'authenticated', 'authenticated');
+
+          insert into public.profiles(id, full_name, email)
+          values
+            ('11111111-1111-4111-8111-111111111111', 'CI Owner', 'ci-owner@invalid.local'),
+            ('22222222-2222-4222-8222-222222222222', 'CI Non Owner', 'ci-nonowner@invalid.local'),
+            ('33333333-3333-4333-8333-333333333333', 'CI No Perm', 'ci-noperm@invalid.local')
+          on conflict (id) do update set full_name = excluded.full_name, email = excluded.email;
+
+          insert into public.courses(code, name, modality, workload_hours, status, created_by)
+          values
+            ('CI-C1', 'CI Course 1', 'PRESENCIAL', 100, 'ACTIVE', '11111111-1111-4111-8111-111111111111'),
+            ('CI-C2', 'CI Course 2', 'ONLINE', 120, 'ACTIVE', '11111111-1111-4111-8111-111111111111')
+          on conflict (code) do nothing;
+
+          insert into public.people(id, full_name, email, created_by)
+          values
+            ('44444444-4444-4444-8444-444444444444', 'CI Student', 'ci-student@invalid.local', '11111111-1111-4111-8111-111111111111'),
+            ('55555555-5555-4555-8555-555555555555', 'CI Contractor', 'ci-contractor@invalid.local', '11111111-1111-4111-8111-111111111111');
+
+          insert into public.students(id, person_id, student_code, status, created_by)
+          values
+            ('66666666-6666-4666-8666-666666666666', '44444444-4444-4444-8444-444444444444', 'ALU-CI-900001', 'ATIVO', '11111111-1111-4111-8111-111111111111');
+
+          insert into public.crm_leads(id, lead_code, person_id, stage_id, owner_user_id, status, created_by)
+          select '77777777-7777-4777-8777-777777777771', 'LED-CI-900001', '44444444-4444-4444-8444-444444444444', s.id, '11111111-1111-4111-8111-111111111111', 'OPEN', '11111111-1111-4111-8111-111111111111'
+          from public.crm_pipeline_stages s where s.code = 'NEW_LEAD' limit 1;
+
+          insert into public.crm_leads(id, lead_code, person_id, stage_id, owner_user_id, status, created_by)
+          select '77777777-7777-4777-8777-777777777772', 'LED-CI-900002', '44444444-4444-4444-8444-444444444444', s.id, '11111111-1111-4111-8111-111111111111', 'OPEN', '11111111-1111-4111-8111-111111111111'
+          from public.crm_pipeline_stages s where s.code = 'QUALIFIED' limit 1;
+
+          insert into public.sales(
+            id, sale_code, status, lead_id, person_id, student_id, course_id,
+            course_name_snapshot, course_price_snapshot, seller_user_id,
+            gross_value, discount_value, payment_method, created_by, updated_by
+          )
+          values
+            (
+              '88888888-8888-4888-8888-888888888881', 'VND-CI-900001', 'CONFIRMED',
+              '77777777-7777-4777-8777-777777777771',
+              '44444444-4444-4444-8444-444444444444',
+              '66666666-6666-4666-8666-666666666666',
+              (select id from public.courses where code = 'CI-C1'),
+              'CI Course 1', 1000, '11111111-1111-4111-8111-111111111111',
+              1000, 0, 'PIX', '11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111'
+            ),
+            (
+              '88888888-8888-4888-8888-888888888882', 'VND-CI-900002', 'CONFIRMED',
+              '77777777-7777-4777-8777-777777777772',
+              '44444444-4444-4444-8444-444444444444',
+              '66666666-6666-4666-8666-666666666666',
+              (select id from public.courses where code = 'CI-C2'),
+              'CI Course 2', 1200, '11111111-1111-4111-8111-111111111111',
+              1200, 0, 'PIX', '11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111'
+            );
+
+          insert into public.contracts(
+            contract_code, sale_id, student_id, contractor_person_id, status,
+            student_name_snapshot, contractor_name_snapshot, course_name_snapshot,
+            course_workload_snapshot, course_modality_snapshot,
+            gross_value_snapshot, discount_value_snapshot, net_value_snapshot,
+            payment_method_snapshot, installments_snapshot, created_by, updated_by
+          )
+          values
+            (
+              'CTR-2026-900001', '88888888-8888-4888-8888-888888888881',
+              '66666666-6666-4666-8666-666666666666',
+              '55555555-5555-4555-8555-555555555555', 'DRAFT',
+              'CI Student', 'CI Contractor', 'CI Course 1', 100, 'PRESENCIAL',
+              1000, 0, 1000, 'PIX', 1,
+              '11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111'
+            ),
+            (
+              'CTR-2026-900002', '88888888-8888-4888-8888-888888888882',
+              '66666666-6666-4666-8666-666666666666',
+              '55555555-5555-4555-8555-555555555555', 'DRAFT',
+              'CI Student', 'CI Contractor', 'CI Course 2', 120, 'ONLINE',
+              1200, 0, 1200, 'PIX', 1,
+              '11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111'
+            );
+
+          commit;
+          SQL
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f /tmp/contract_snapshot_fixtures.sql
+
+      - name: Run contract snapshot rollback smoke
+        run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/contract_snapshot_phase_2_8a6_4_7.sql
+
+      - name: Verify no persistent smoke fixtures
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'contract_items=' || count(*) from public.contract_items"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'contracts=' || count(*) from public.contracts"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'non_legacy_snapshots=' || count(*) from public.contracts where courses_snapshot <> '[]'::jsonb"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'temporary_roles=' || count(*) from public.roles where code like 'SMOKE_487%'"
+
+      - name: Stop ephemeral local Supabase
+        if: always()
+        run: supabase stop
