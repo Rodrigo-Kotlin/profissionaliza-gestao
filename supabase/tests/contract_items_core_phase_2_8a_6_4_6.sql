@@ -645,8 +645,10 @@ begin
   perform set_config('request.jwt.claim.sub', v_owner_actor::text, true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_owner_actor::text, 'role', 'authenticated')::text, true);
   v_data := public.list_contract_items(v_contract_id);
-  if v_data is null or json_array_length(v_data) <> 2 then
-    raise exception 'Owner RPC did not return two Contract Items';
+  -- Three items are present here: the two ordered snapshots plus the
+  -- referential fixture that remains after its creator is deleted.
+  if v_data is null or json_array_length(v_data) <> 3 then
+    raise exception 'Owner RPC did not return three Contract Items';
   end if;
   if (v_data->0->>'position')::integer <> 1 or (v_data->1->>'position')::integer <> 2 then
     raise exception 'RPC items were not ordered by position';
@@ -704,7 +706,7 @@ begin
   values (v_nonowner_actor, v_temp_view_all_role);
 
   v_data := public.list_contract_items(v_contract_id);
-  if v_data is null or json_array_length(v_data) <> 2 then
+  if v_data is null or json_array_length(v_data) <> 3 then
     raise exception 'contracts.view_all did not authorize the read';
   end if;
 
