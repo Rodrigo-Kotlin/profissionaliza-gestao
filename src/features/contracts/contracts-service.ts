@@ -5,6 +5,7 @@ import type {
   ContractListParams,
   ContractListResponse,
   ContractDetail,
+  ContractItem,
   ContractTimelineResponse,
   ContractorDetail,
   ContractorSearchResponse,
@@ -133,6 +134,12 @@ export const contractsService = {
     const { data, error } = await rpc('get_contract_timeline', { p_contract_id: contractId })
     if (error) throw error
     return data as ContractTimelineResponse
+  },
+
+  async listItems(contractId: string): Promise<ContractItem[]> {
+    const { data, error } = await rpc('list_contract_items', { p_contract_id: contractId })
+    if (error) throw error
+    return (data ?? []) as ContractItem[]
   },
 
   async listDocuments(contractId: string): Promise<ContractDocumentListResponse> {

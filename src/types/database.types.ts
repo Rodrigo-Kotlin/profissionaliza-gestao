@@ -265,6 +265,70 @@ export type Database = {
           },
         ]
       }
+      contract_items: {
+        Row: {
+          contract_id: string
+          course_code_snapshot: string | null
+          course_id: string
+          course_modality_snapshot: string | null
+          course_name_snapshot: string
+          course_workload_snapshot: number | null
+          created_at: string
+          created_by: string | null
+          id: string
+          position: number
+          sale_item_id: string | null
+        }
+        Insert: {
+          contract_id: string
+          course_code_snapshot?: string | null
+          course_id: string
+          course_modality_snapshot?: string | null
+          course_name_snapshot: string
+          course_workload_snapshot?: number | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          position: number
+          sale_item_id?: string | null
+        }
+        Update: {
+          contract_id?: string
+          course_code_snapshot?: string | null
+          course_id?: string
+          course_modality_snapshot?: string | null
+          course_name_snapshot?: string
+          course_workload_snapshot?: number | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          position?: number
+          sale_item_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contract_items_contract_id_fkey"
+            columns: ["contract_id"]
+            isOneToOne: false
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contract_items_course_id_fkey"
+            columns: ["course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contract_items_sale_item_id_fkey"
+            columns: ["sale_item_id"]
+            isOneToOne: false
+            referencedRelation: "sale_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       contracts: {
         Row: {
           canceled_at: string | null
@@ -2082,6 +2146,7 @@ export type Database = {
         Args: { p_document_id: string }
         Returns: Json
       }
+      list_contract_items: { Args: { p_contract_id: string }; Returns: Json }
       list_contracts: {
         Args: {
           p_course_id?: string
