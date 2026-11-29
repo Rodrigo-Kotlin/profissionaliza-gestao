@@ -220,6 +220,76 @@ supabase/migrations/20260910210001_phase2_4_contracts_rpcs.sql
 
 Ambas aplicadas ao projeto remoto controlado (linked ref `epjshcgsjvrydwuyqixi`), Local = Remote.
 
+## Fase 2.8A.6.4.6 — Contract Items Core
+
+### Modelo
+
+`public.contract_items` é a base relacional para `1 Contract -> N Contract Items`.
+Cada linha congela um snapshot imutável de curso (`course_code_snapshot`,
+`course_name_snapshot`, `course_workload_snapshot`, `course_modality_snapshot`)
+e mantém `course_id` como referência ao catálogo. `sale_item_id` é opcional e
+registra a procedência quando o item vem de uma venda; contratos históricos
+podem ter `NULL` nessa coluna.
+
+Campos e integridade:
+
+- `position >= 1`, única por contrato (`contract_id, position`).
+- Um mesmo curso não pode repetir no contrato (`contract_id, course_id`).
+- Um `sale_item_id` não pode ser reutilizado em outro item (índice único parcial
+  `WHERE sale_item_id IS NOT NULL`).
+- `course_name_snapshot` não pode ficar em branco; workload, quando informado,
+  deve ser `> 0`; modalidade, quando informada, é `PRESENCIAL`, `ONLINE` ou
+  `HIBRIDO`.
+- FKs: `contract_id -> contracts(id) ON DELETE RESTRICT`,
+  `sale_item_id -> sale_items(id) ON DELETE RESTRICT`,
+  `course_id -> courses(id) ON DELETE RESTRICT` e
+  `created_by -> auth.users(id) ON DELETE SET NULL`.
+- Índice adicional em `course_id`; não há índice redundante apenas em
+  `contract_id` porque as constraints únicas já cobrem essa coluna.
+- Não há colunas monetárias por item (`ITEM_PRICE_ALLOCATION_NOT_DEFINED`,
+  `ITEM_DISCOUNT_ALLOCATION_NOT_DEFINED`), nem `updated_at`/`updated_by`.
+
+### Acesso, ownership e imutabilidade
+
+- RLS habilitado, zero policies e nenhum grant de tabela para `public`, `anon`
+  ou `authenticated`.
+- A leitura ocorre apenas pela RPC `list_contract_items(p_contract_id uuid)`,
+  `SECURITY DEFINER`, com `search_path = pg_catalog, public` e
+  `row_security = off`. Exige `auth.uid()` e `contracts.view`; respeita o mesmo
+  limite de ownership de `contracts`/`get_contract_detail`: vendedor da venda ou
+  `contracts.view_all`. Contratos históricos sem itens retornam `[]`.
+- `execute` concedido a `authenticated` e `service_role`; revogado de `public`
+  e `anon`. `created_by` não é exposto pela RPC.
+- Trigger `contract_items_guard_mutation` bloqueia `UPDATE` e `DELETE` de
+  snapshots. A única exceção é a ação referencial
+  `created_by -> auth.users(id) ON DELETE SET NULL`, que o PostgreSQL executa
+  como `UPDATE` e apenas zera `created_by`; qualquer outra alteração é
+  rejeitada. Não há bypass para papéis de API, inclusive `service_role`.
+
+### Compatibilidade histórica e limitações
+
+- Não há backfill: contratos já emitidos/assinados permanecem com snapshots
+  escalares em `contracts` e continuam retornando uma lista vazia pela RPC.
+- Nenhum contrato, documento FINAL, hash, matrícula, venda ou PDF existente é
+  alterado. A assinatura e o comportamento de `create_contract_from_sale`
+  permanecem os mesmos.
+- Esta etapa é estrutural: não cria itens automaticamente, não altera
+  Enrollments e não implementa `ONLINE_CATALOG`. A validação da procedência de
+  `sale_item_id` e a gravação dos itens ficam para uma RPC futura e confiável.
+- A consolidação dos snapshots atuais de `contracts` em um campo
+  `courses_snapshot` é dependência futura e não é realizada aqui.
+
+### Arquivos desta fase
+
+```text
+supabase/migrations/20261128090000_phase2_8a6_4_6_contract_items_core.sql
+supabase/tests/contract_items_core_phase_2_8a_6_4_6.sql
+```
+
+A migration está pendente de aplicação. O smoke usa `BEGIN`/`ROLLBACK`, não
+persiste fixtures e ainda não foi executado; a validação SQL deve acontecer em
+ambiente isolado autorizado antes de qualquer merge.
+
 ## Cuidado com db reset remoto
 
 **NÃO** executar `npx supabase db reset --linked` sem autorização explícita. Esse comando é destrutivo e é proibido no Production controlado. Use o banco local para resets.

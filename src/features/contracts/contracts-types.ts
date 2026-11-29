@@ -2,6 +2,19 @@ export type ContractStatus = 'DRAFT' | 'PENDING_SIGNATURE' | 'SIGNED' | 'CANCELE
 
 export type ContractCourseModality = 'PRESENCIAL' | 'ONLINE' | 'HIBRIDO'
 
+export type ContractItem = {
+  id: string
+  contract_id: string
+  position: number
+  sale_item_id: string | null
+  course_id: string
+  course_code_snapshot: string | null
+  course_name_snapshot: string
+  course_workload_snapshot: number | null
+  course_modality_snapshot: ContractCourseModality | null
+  created_at: string
+}
+
 export type ContractorAddressSnapshot = {
   postal_code: string | null
   street: string | null
