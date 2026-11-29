@@ -348,7 +348,7 @@ begin
   -- ---------------------------------------------------------------------------
   -- 7. Fixtures inside the transaction.
   -- ---------------------------------------------------------------------------
-  select c.id, c.sale_id, c.course_id
+  select c.id, c.sale_id, s.course_id
   into v_contract_id, v_sale_id, v_course_id
   from public.contracts c
   join public.sales s on s.id = c.sale_id
