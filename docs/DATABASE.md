@@ -286,9 +286,10 @@ supabase/migrations/20261128090000_phase2_8a6_4_6_contract_items_core.sql
 supabase/tests/contract_items_core_phase_2_8a_6_4_6.sql
 ```
 
-A migration está pendente de aplicação. O smoke usa `BEGIN`/`ROLLBACK`, não
-persiste fixtures e ainda não foi executado; a validação SQL deve acontecer em
-ambiente isolado autorizado antes de qualquer merge.
+A migration está pendente de aplicação em Production. O smoke usa
+`BEGIN`/`ROLLBACK`, não persiste fixtures e foi executado com sucesso em
+ambiente PostgreSQL isolado e descartável, com as migrations aplicadas e
+fixtures sintéticas. Nenhuma validação ou mutação foi feita em Production.
 
 ## Cuidado com db reset remoto
 
