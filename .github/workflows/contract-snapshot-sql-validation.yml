@@ -40,7 +40,7 @@ jobs:
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'authenticated_execute=' || has_function_privilege('authenticated', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'anon_execute=' || has_function_privilege('anon', 'public._validate_contract_courses_snapshot(jsonb)', 'EXECUTE')"
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "select 'public_execute_acl=' || count(*) from pg_proc p cross join lateral aclexplode(p.proacl) a where p.oid = 'public._validate_contract_courses_snapshot(jsonb)'::regprocedure and a.grantee = 0 and a.privilege_type = 'EXECUTE'"
-          result=$(psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "set role service_role; select public._validate_contract_courses_snapshot('[]'::jsonb); reset role;")
+          result=$(psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -Atc "set role service_role; select public._validate_contract_courses_snapshot('[]'::jsonb); reset role;" | grep -E '^(t|f)$')
           echo "service_role_direct_execution=$result"
           test "$result" = "t"
 
