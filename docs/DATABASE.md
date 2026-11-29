@@ -277,7 +277,7 @@ Campos e integridade:
   Enrollments e não implementa `ONLINE_CATALOG`. A validação da procedência de
   `sale_item_id` e a gravação dos itens ficam para uma RPC futura e confiável.
 - A consolidação dos snapshots atuais de `contracts` em um campo
-  `courses_snapshot` é dependência futura e não é realizada aqui.
+  `courses_snapshot` é tratada na Fase 2.8A.6.4.7, sem backfill e sem Writer.
 
 ### Arquivos desta fase
 
@@ -286,10 +286,109 @@ supabase/migrations/20261128090000_phase2_8a6_4_6_contract_items_core.sql
 supabase/tests/contract_items_core_phase_2_8a_6_4_6.sql
 ```
 
-A migration está pendente de aplicação em Production. O smoke usa
-`BEGIN`/`ROLLBACK`, não persiste fixtures e foi executado com sucesso em
-ambiente PostgreSQL isolado e descartável, com as migrations aplicadas e
-fixtures sintéticas. Nenhuma validação ou mutação foi feita em Production.
+A migration `20261128090000` está aplicada em Production (44/44 migrations
+sincronizadas). O smoke usa `BEGIN`/`ROLLBACK` e não persiste fixtures; o smoke
+completo não foi executado em Production por ausência de usuário sem
+`contracts.view`, sendo substituído por sonda transacional mínima de leitura.
+Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
+
+## Fase 2.8A.6.4.7 — Contract Snapshot (Etapa 01)
+
+### Modelo e validação
+
+- `contracts.courses_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb` com CHECK
+  `jsonb_typeof(courses_snapshot) = 'array'` e validação estrutural adicional.
+- Cada elemento aceita **exatamente** as chaves `position`, `course_id`,
+  `course_code_snapshot`, `course_name_snapshot`, `course_workload_snapshot` e
+  `course_modality_snapshot`. Não há valor monetário, CPF ou outro dado pessoal
+  no snapshot.
+- `position` e workload são inteiros positivos (`<= 2147483647`); `course_id` é
+  UUID canônico e único no array; nome não pode ficar em branco; modalidade é
+  `PRESENCIAL`, `ONLINE`, `HIBRIDO` ou `null`. A ordem canônica é `position` e,
+  como desempate documentado, `course_id`. Posições devem ser únicas e
+  estritamente crescentes; **não é exigida contiguidade** (`1, 3` é válido).
+- `_validate_contract_courses_snapshot(jsonb)` é `IMMUTABLE`, `SECURITY
+  INVOKER`, com `search_path = pg_catalog, public`. Não consulta tabelas,
+  catálogo, relógio ou estado de sessão. `EXECUTE` foi revogado de `public`,
+  `anon` e `authenticated`, e concedido a `service_role`. Isso é necessário
+  porque o PostgreSQL verifica `EXECUTE` da função do CHECK contra o papel que
+  faz `INSERT`/`UPDATE`; `service_role` já possui DML direto em `contracts`, e
+  as RPCs de escrita usam o proprietário `postgres`.
+- `[]` em contrato histórico significa **LEGACY**: a fonte da verdade continua
+  sendo o snapshot escalar em `contracts`. Nunca significa ausência do curso e
+  nunca autoriza backfill.
+
+### Imutabilidade
+
+- Trigger `contracts_guard_courses_snapshot` (`BEFORE UPDATE`, `SECURITY
+  DEFINER`, `row_security = off`) rejeita qualquer mudança da coluna, inclusive
+  por papéis de API. Atualizações legítimas de DRAFT (contratante/notas) e as
+  transições `DRAFT → PENDING_SIGNATURE → SIGNED` não tocam a coluna e seguem
+  funcionando.
+- Não há Writer nesta etapa: `SNAPSHOT_WRITER_DEFERRED_TO_FUTURE_REVIEWED_MIGRATION`.
+  A criação de contratos multi-curso exigirá migration revisada específica.
+
+### Leitura aditiva
+
+- `get_contract_detail(p_contract_id uuid)` mantém assinatura, todas as chaves
+  anteriores, RBAC, ownership, máscara de PII e vínculo de matrícula. Acrescenta
+  `courses_snapshot`, `items` (via `list_contract_items`) e `item_count`, sem
+  JOIN multiplicador e sem nova rota de autorização.
+- `list_contracts(...)` mantém assinatura, filtro escalar, um contrato por linha,
+  `total`/`page`/`page_size` e o limite de paginação. O filtro por curso passa a
+  usar `EXISTS` em `contract_items` sem duplicar linhas. A ordenação passou a
+  incluir `c.id` como desempate de `created_at`, estabilizando páginas. Acrescenta
+  apenas `item_count`, `course_display_mode` e `course_summary`; o JSONB completo
+  não é carregado na listagem.
+- `course_display_mode` é `LEGACY`, `SINGLE` ou `MULTIPLE` e descreve apenas a
+  quantidade de cursos congelados — nunca o tipo comercial da venda.
+- O normalizador puro `src/features/contracts/contract-read-model.ts` deriva
+  `items`, `courses`, `item_count`, `course_display_mode`, `course_summary` e
+  `item_count_matches_courses`. Ele usa o mesmo conjunto exato de seis chaves do
+  SQL e associa itens por `course_id` (com `position` como desempate), nomeando
+  divergências de `position`, `course_id`, código, nome, carga e modalidade.
+  Divergências são expostas para auditoria, nunca corrigidas automaticamente.
+  Nenhuma leitura consulta catálogo vivo, rede ou relógio.
+
+### Estado desta etapa
+
+- Migration local:
+  `supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql`.
+  Ela **não foi aplicada em nenhum banco**; Production permanece com 44/44
+  migrations e sem `courses_snapshot`.
+- Smoke transacional:
+  `supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql`, com `BEGIN`/
+  `ROLLBACK`, sem `COMMIT`, fixtures apenas em transação e limpeza explícita de
+  `request.jwt.claim.sub` e `request.jwt.claims`.
+- Resultado do smoke: `SMOKE_NOT_EXECUTED` — não há PostgreSQL local/disponível
+  para execução isolada e o smoke não é executado em Production. Ele está
+  preparado para CI isolado na próxima etapa.
+- Nenhum contrato, item, documento FINAL, hash, matrícula ou PDF foi alterado.
+
+### Revisão independente (Etapa 02)
+
+- Corrigido o teste de imutabilidade do smoke: a tentativa anterior atualizava
+  `[]` para `[]` (no-op) e não exercitava o guard; agora usa um snapshot válido
+  e diferente.
+- Corrigida a ACL do validador: `service_role` mantém `EXECUTE` porque o
+  PostgreSQL verifica essa permissão durante `INSERT`/`UPDATE` do CHECK.
+- Corrigida a estabilidade da paginação (`created_at desc, id desc`) e a
+  robustez das asserções de lista (busca pelo código sintético, sem depender da
+  posição da linha).
+- O normalizador TypeScript passou a rejeitar chaves extras, respeitar o limite
+  superior de `position` e reportar divergências campo a campo.
+- Nenhuma RPC de escrita, documento FINAL, hash, matrícula, PDF ou Edge Function
+  foi alterado na revisão.
+
+### Arquivos desta etapa
+
+```text
+supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql
+supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql
+src/features/contracts/contract-read-model.ts
+src/features/contracts/contract-read-model.test.ts
+docs/DATABASE.md
+```
 
 ## Cuidado com db reset remoto
 

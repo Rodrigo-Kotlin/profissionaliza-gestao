@@ -47,6 +47,13 @@ export function ContractDetailPage() {
   const events = timeline.data?.data ?? []
   const paymentLabel = formatContractPayment(contract)
   const installmentsLabel = formatContractInstallments(contract)
+  const courseMode = contract.course_display_mode ?? 'LEGACY'
+  const courseSummary = contract.course_summary || contract.course_name_snapshot
+  const frozenCourses = contract.courses ?? []
+  const primaryCourse = frozenCourses[0]
+  const courseWorkload = primaryCourse?.course_workload_snapshot ?? contract.course_workload_snapshot
+  const courseModality = primaryCourse?.course_modality_snapshot ?? contract.course_modality_snapshot
+  const courseDivergence = contract.item_count_matches_courses === false
 
   return (
     <PageContentContainer className="space-y-6" width="wide">
@@ -159,14 +166,39 @@ export function ContractDetailPage() {
           )}
         </Card>
 
-        {/* Curso */}
+        {/* Curso / Cursos */}
         <Card className="p-5">
-          <SectionHeader icon={BookOpen} title="Curso" />
-          <dl className="space-y-2 text-sm">
-            <Row label="Curso" value={contract.course_name_snapshot} />
-            <Row label="Carga horária" value={contract.course_workload_snapshot != null ? `${contract.course_workload_snapshot}h` : '—'} />
-            <Row label="Modalidade" value={CONTRACT_COURSE_MODALITY_LABELS[contract.course_modality_snapshot] ?? '—'} />
-          </dl>
+          <SectionHeader icon={BookOpen} title={courseMode === 'MULTIPLE' ? 'Cursos' : 'Curso'} />
+          {courseMode === 'MULTIPLE' ? (
+            <div className="space-y-3 text-sm">
+              <p className="font-semibold">{courseSummary}</p>
+              <ul className="space-y-2">
+                {frozenCourses.map((course) => (
+                  <li key={`${course.position}:${course.course_id}`} className="rounded-md border border-line p-3">
+                    <p className="font-medium">{course.course_name_snapshot}</p>
+                    <p className="text-xs text-muted">
+                      {[
+                        course.course_code_snapshot,
+                        course.course_workload_snapshot != null ? `${course.course_workload_snapshot}h` : null,
+                        course.course_modality_snapshot
+                      ].filter(Boolean).join(' · ') || '—'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <dl className="space-y-2 text-sm">
+              <Row label="Curso" value={courseSummary} />
+              <Row label="Carga horária" value={courseWorkload != null ? `${courseWorkload}h` : '—'} />
+              <Row label="Modalidade" value={courseModality ? CONTRACT_COURSE_MODALITY_LABELS[courseModality] ?? courseModality : '—'} />
+            </dl>
+          )}
+          {courseDivergence && (
+            <p className="mt-3 text-xs font-semibold text-red-600" role="status">
+              Divergência entre os itens e o snapshot congelado deste contrato.
+            </p>
+          )}
         </Card>
 
         {/* Condições comerciais */}

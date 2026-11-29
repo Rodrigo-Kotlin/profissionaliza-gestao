@@ -22,6 +22,7 @@ import type {
   UpdatePersonPayload
 } from './contracts-types'
 import type { CancelContractInput, EditDraftInput } from './contracts-schemas'
+import { normalizeContractSnapshotPresentation } from './contract-read-model'
 import {
   normalizeCep,
   normalizeCpf,
@@ -127,7 +128,9 @@ export const contractsService = {
   async detail(contractId: string): Promise<ContractDetail> {
     const { data, error } = await rpc('get_contract_detail', { p_contract_id: contractId })
     if (error) throw error
-    return data as ContractDetail
+    const detail = data as unknown as ContractDetail
+    if (!data) return detail
+    return { ...detail, ...normalizeContractSnapshotPresentation(detail) }
   },
 
   async timeline(contractId: string): Promise<ContractTimelineResponse> {
