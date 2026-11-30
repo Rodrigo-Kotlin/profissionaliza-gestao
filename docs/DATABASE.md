@@ -483,6 +483,13 @@ docs/DATABASE.md
   `BEGIN`/`ROLLBACK`, sem `COMMIT`, cobrindo os cenários LEGACY, COURSE,
   MULTIPLE, contagem inconsistente, snapshot manipulado, contrato existente,
   repetição e falha de leitura.
+- Validação isolada em runner efêmero (run
+  `46489876279`, commit `4d3f35f`): com apenas a migration 46, o smoke falhou em
+  `Legacy sale academic snapshots are incomplete`; após aplicar a migration 47,
+  `migration_47=1`, `migrations=47`, `NOTICE: legacy contract compatibility
+  smoke passed`, `BEGIN`/`DO`/`ROLLBACK`, exit code zero. Depois do rollback:
+  `contracts=0`, `contract_items=0`, `contract_documents=0`, `enrollments=0`,
+  `temporary_roles=0`. O SHA da migration 46 foi conferido antes da execução.
 - A migration 46 e o PR #39 permanecem intactos. A correção será integrada
   somente após aprovação expressa; Production não foi alterada.
 
