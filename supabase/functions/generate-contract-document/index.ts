@@ -24,9 +24,10 @@ Deno.serve(async (request) => {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, origin)
 
   const authorization = request.headers.get('Authorization')
+  if (!authorization) return json({ error: 'Authentication required' }, 401, origin)
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
-  if (!authorization || !supabaseUrl || !anonKey) return json({ error: 'Server configuration error' }, 500, origin)
+  if (!supabaseUrl || !anonKey) return json({ error: 'Server configuration error' }, 500, origin)
 
   const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authorization } } })
   let adminClient: ReturnType<typeof createClient>
@@ -51,8 +52,22 @@ Deno.serve(async (request) => {
   if (contractError || !contractData) return json({ error: 'Contract not found or not authorized' }, 404, origin)
   const contract = contractData as unknown as ContractDocumentContract
   if (contract.status !== 'DRAFT') return json({ error: 'Only draft contracts can generate documents' }, 409, origin)
-  const contractWithItems = contractData as unknown as { item_count?: number; courses_snapshot?: unknown[] }
-  if ((contractWithItems.item_count ?? 0) > 1 || (contractWithItems.courses_snapshot?.length ?? 0) > 1) {
+  const contractWithItems = contractData as unknown as {
+    item_count?: number | null
+    courses_snapshot?: unknown[] | null
+    items?: unknown[] | null
+    course_display_mode?: string | null
+  }
+  const rawItemCount = contractWithItems.item_count
+  const itemCount = typeof rawItemCount === 'number' && Number.isFinite(rawItemCount) ? rawItemCount : 0
+  const snapshotCount = Array.isArray(contractWithItems.courses_snapshot) ? contractWithItems.courses_snapshot.length : 0
+  const itemsCount = Array.isArray(contractWithItems.items) ? contractWithItems.items.length : 0
+  if (
+    itemCount > 1
+    || snapshotCount > 1
+    || itemsCount > 1
+    || contractWithItems.course_display_mode === 'MULTIPLE'
+  ) {
     return json({ error: 'Multi-course contracts require CONTRACT_PF_V2 approval' }, 409, origin)
   }
 
