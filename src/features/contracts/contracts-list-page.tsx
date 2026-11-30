@@ -189,7 +189,7 @@ export function ContractsPage() {
                   )
                 },
                 { key: 'contractor', header: 'Contratante', priority: 'medium', cell: (row) => <span className="text-muted">{row.contractor_name}</span> },
-                { key: 'course', header: 'Curso', priority: 'low', cell: (row) => <span className="text-muted">{row.course_name}</span> },
+                { key: 'course', header: 'Curso', priority: 'low', cell: (row) => <span className="text-muted">{row.course_summary || row.course_name}</span> },
                 { key: 'seller', header: 'Vendedor', priority: 'low', cell: (row) => <span className="text-muted">{row.seller_name}</span> },
                 { key: 'value', header: 'Valor', cell: (row) => <span className="font-medium">{formatCurrency(row.net_value_snapshot)}</span> },
                 { key: 'status', header: 'Status', cell: (row) => <Badge variant={CONTRACT_STATUS_TONES[row.status]}>{CONTRACT_STATUS_LABELS[row.status]}</Badge> },
@@ -243,7 +243,7 @@ function ContractMobileRow({ row }: { row: ContractListItem }) {
         <Badge className="shrink-0" variant={CONTRACT_STATUS_TONES[row.status]}>{CONTRACT_STATUS_LABELS[row.status]}</Badge>
       </div>
       <p className="text-sm font-medium">{formatCurrency(row.net_value_snapshot)}</p>
-      <p className="break-words text-xs text-muted">{row.course_name}</p>
+      <p className="break-words text-xs text-muted">{row.course_summary || row.course_name}</p>
       <Button variant="ghost" className="h-11 px-2" onClick={() => navigate(`/contratos/${row.contract_id}`)}>
         Ver contrato
       </Button>

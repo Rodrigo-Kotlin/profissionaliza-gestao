@@ -1,6 +1,12 @@
+import type {
+  ContractCourseModality,
+  ContractCourseSnapshot,
+  ContractReadModelPresentation
+} from './contract-read-model'
+
 export type ContractStatus = 'DRAFT' | 'PENDING_SIGNATURE' | 'SIGNED' | 'CANCELED'
 
-export type ContractCourseModality = 'PRESENCIAL' | 'ONLINE' | 'HIBRIDO'
+export type { ContractCourseModality, ContractCourseSnapshot } from './contract-read-model'
 
 export type ContractItem = {
   id: string
@@ -26,7 +32,10 @@ export type ContractorAddressSnapshot = {
   country: string | null
 }
 
-export type ContractListItem = {
+export type ContractListItem = Pick<
+  ContractReadModelPresentation,
+  'item_count' | 'course_display_mode' | 'course_summary'
+> & {
   contract_id: string
   contract_code: string
   status: ContractStatus
@@ -43,7 +52,8 @@ export type ContractListItem = {
   signed_at: string | null
 }
 
-export type ContractDetail = {
+export type ContractDetail = ContractReadModelPresentation & {
+  courses_snapshot?: ContractCourseSnapshot[] | null
   contract_id: string
   contract_code: string
   status: ContractStatus

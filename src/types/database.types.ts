@@ -343,6 +343,7 @@ export type Database = {
           contractor_name_snapshot: string
           contractor_person_id: string
           contractor_phone_snapshot: string | null
+          courses_snapshot: Json
            course_modality_snapshot: string
            course_name_snapshot: string
            course_workload_snapshot: number | null
@@ -388,6 +389,7 @@ export type Database = {
           contractor_name_snapshot: string
           contractor_person_id: string
           contractor_phone_snapshot?: string | null
+          courses_snapshot?: Json
           course_modality_snapshot: string
           course_name_snapshot: string
            course_workload_snapshot?: number | null
@@ -433,6 +435,7 @@ export type Database = {
           contractor_name_snapshot?: string
           contractor_person_id?: string
           contractor_phone_snapshot?: string | null
+          courses_snapshot?: Json
           course_modality_snapshot?: string
           course_name_snapshot?: string
            course_workload_snapshot?: number | null
