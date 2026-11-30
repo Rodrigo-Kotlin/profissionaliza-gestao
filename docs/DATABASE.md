@@ -354,16 +354,17 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
 
 - Migration local:
   `supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql`.
-  Ela **não foi aplicada em nenhum banco**; Production permanece com 44/44
-  migrations e sem `courses_snapshot`.
+  Ela **não foi aplicada em Production**, que permanece com 44/44 migrations e
+  sem `courses_snapshot`. A única aplicação ocorreu em banco local efêmero do
+  GitHub Actions, descartado ao final da validação.
 - Smoke transacional:
   `supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql`, com `BEGIN`/
   `ROLLBACK`, sem `COMMIT`, fixtures apenas em transação e limpeza explícita de
   `request.jwt.claim.sub` e `request.jwt.claims`.
-- Resultado do smoke: `SMOKE_NOT_EXECUTED` — não há PostgreSQL local/disponível
-  para execução isolada e o smoke não é executado em Production. Ele está
-  preparado para CI isolado na próxima etapa.
-- Nenhum contrato, item, documento FINAL, hash, matrícula ou PDF foi alterado.
+- Resultado do smoke: `SQL_VALIDATED` em ambiente isolado (Etapa 03); nenhuma
+  execução em Production.
+- Nenhum contrato, item, documento FINAL, hash, matrícula ou PDF foi alterado em
+  Production.
 
 ### Revisão independente (Etapa 02)
 
@@ -379,6 +380,31 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   superior de `position` e reportar divergências campo a campo.
 - Nenhuma RPC de escrita, documento FINAL, hash, matrícula, PDF ou Edge Function
   foi alterado na revisão.
+
+### Versionamento, PR e validação isolada (Etapa 03)
+
+- Branch `feature/phase2-8a6-4-7-contract-snapshot`, baseline `84af4ef`,
+  commits `eae7efa` (implementação) e `d24e7a4` (smoke corrigido para
+  `jsonb_array_length`). PR #37, base `main`, sem merge.
+- Quality gates locais: `646 PASS` em 57 arquivos, `typecheck`, `lint`,
+  `audit --omit=dev` sem vulnerabilidades, build com `VITE_APP_ENV=production`,
+  `supabase db lint --linked` sem erros e `git diff --check` limpo.
+- Validação SQL isolada no PR temporário #38 (workflow descartável, commit
+  `7091b35`, run `46326972557`, job `141547910336`, Supabase CLI 2.116.0).
+  `supabase db reset` aplicou **45 migrations** (44 + a nova): `new_migration=1`,
+  coluna `NO:'[]'::jsonb`, CHECK e trigger presentes.
+- ACL em runtime: `postgres` e `service_role` com `EXECUTE` no validador;
+  `authenticated` e `anon` sem `EXECUTE`; `PUBLIC` com zero entradas `EXECUTE` na
+  ACL; execução direta como `service_role` retornou `t`.
+- Smoke: `NOTICE: contract snapshot smoke passed`, sequência `BEGIN`/`DO`/
+  `ROLLBACK`, sem `COMMIT`, exit code zero. Após o rollback: `contract_items=0`,
+  `non_legacy_snapshots=0` e `temporary_roles=0`; `supabase stop` concluído.
+- PR #38 foi encerrado sem merge e a branch temporária foi excluída. O workflow
+  temporário não existe em `main` nem na branch da feature.
+- Sonda final em Production (`2026-11-30T00:11:57Z`): `courses_snapshot_exists=0`,
+  `applied_migrations=44`, `contracts_count=12`, `contract_items_count=0`,
+  `scalar_course_filled=12`, `final_docs=4`, `legal_text_pending=4` e assinaturas
+  de `get_contract_detail` e `list_contracts` inalteradas.
 
 ### Arquivos desta etapa
 
