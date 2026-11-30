@@ -297,7 +297,7 @@ begin
     raise exception 'COURSE item provenance mismatch';
   end if;
 
-  -- 11. LEGACY with only the workload missing.
+  -- Extra E1. LEGACY with only the workload missing.
   v_contract_partial_workload := (public.create_contract_from_sale(
     v_sale_legacy_partial_workload, v_contractor, 'partial workload'
   ) ->> 'contract_id')::uuid;
@@ -306,7 +306,7 @@ begin
     raise exception 'LEGACY partial workload fallback failed';
   end if;
 
-  -- 12. LEGACY with only the modality missing.
+  -- Extra E2. LEGACY with only the modality missing.
   v_contract_partial_modality := (public.create_contract_from_sale(
     v_sale_legacy_partial_modality, v_contractor, 'partial modality'
   ) ->> 'contract_id')::uuid;
@@ -423,7 +423,7 @@ begin
     raise exception 'Frozen contract snapshot changed after a Sale update';
   end if;
 
-  -- 10 and 11. Existing contract and repeated creation: rejection without
+  -- 10. Existing contract, and 11. repeated creation: rejection without
   -- duplicating contracts, items or audit rows.
   begin
     perform public.create_contract_from_sale(v_sale_legacy_null, v_contractor, null);
