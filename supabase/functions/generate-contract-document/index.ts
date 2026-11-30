@@ -51,6 +51,10 @@ Deno.serve(async (request) => {
   if (contractError || !contractData) return json({ error: 'Contract not found or not authorized' }, 404, origin)
   const contract = contractData as unknown as ContractDocumentContract
   if (contract.status !== 'DRAFT') return json({ error: 'Only draft contracts can generate documents' }, 409, origin)
+  const contractWithItems = contractData as unknown as { item_count?: number; courses_snapshot?: unknown[] }
+  if ((contractWithItems.item_count ?? 0) > 1 || (contractWithItems.courses_snapshot?.length ?? 0) > 1) {
+    return json({ error: 'Multi-course contracts require CONTRACT_PF_V2 approval' }, 409, origin)
+  }
 
   const { data: existingData, error: existingError } = await userClient.rpc('list_contract_documents', { p_contract_id: body.contract_id })
   if (existingError) return json({ error: 'Unable to read contract documents' }, 502, origin)

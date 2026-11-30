@@ -271,11 +271,12 @@ Campos e integridade:
 - Não há backfill: contratos já emitidos/assinados permanecem com snapshots
   escalares em `contracts` e continuam retornando uma lista vazia pela RPC.
 - Nenhum contrato, documento FINAL, hash, matrícula, venda ou PDF existente é
-  alterado. A assinatura e o comportamento de `create_contract_from_sale`
-  permanecem os mesmos.
-- Esta etapa é estrutural: não cria itens automaticamente, não altera
-  Enrollments e não implementa `ONLINE_CATALOG`. A validação da procedência de
-  `sale_item_id` e a gravação dos itens ficam para uma RPC futura e confiável.
+  alterado. A assinatura e a compatibilidade LEGACY/COURSE de
+  `create_contract_from_sale` permanecem os mesmos; a nova projeção só atua na
+  criação de contratos futuros.
+- A criação de itens agora é feita apenas pela RPC confiável de contratos,
+  dentro da mesma transação do contrato. Enrollments não são alterados e
+  `ONLINE_CATALOG` continua bloqueado no backend.
 - A consolidação dos snapshots atuais de `contracts` em um campo
   `courses_snapshot` é tratada na Fase 2.8A.6.4.7, sem backfill e sem Writer.
 
@@ -286,7 +287,7 @@ supabase/migrations/20261128090000_phase2_8a6_4_6_contract_items_core.sql
 supabase/tests/contract_items_core_phase_2_8a_6_4_6.sql
 ```
 
-A migration `20261128090000` está aplicada em Production (44/44 migrations
+A migration `20261128090000` está aplicada em Production (45/45 migrations
 sincronizadas). O smoke usa `BEGIN`/`ROLLBACK` e não persiste fixtures; o smoke
 completo não foi executado em Production por ausência de usuário sem
 `contracts.view`, sendo substituído por sonda transacional mínima de leitura.
@@ -325,8 +326,18 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   por papéis de API. Atualizações legítimas de DRAFT (contratante/notas) e as
   transições `DRAFT → PENDING_SIGNATURE → SIGNED` não tocam a coluna e seguem
   funcionando.
-- Não há Writer nesta etapa: `SNAPSHOT_WRITER_DEFERRED_TO_FUTURE_REVIEWED_MIGRATION`.
-  A criação de contratos multi-curso exigirá migration revisada específica.
+- O writer local materializa `courses_snapshot` no `INSERT` de `contracts` e
+  cria os `contract_items` na mesma transação. A projeção suporta LEGACY,
+  COURSE e 1–5 itens estruturais, mas o backend rejeita `ONLINE_CATALOG` e
+  qualquer contrato MULTIPLE até `CONTRACT_PF_V2`, aprovação jurídica e o
+  desenho de N matrículas.
+- Para LEGACY sem `sale_items`, é criado um Contract Item sintético com
+  `sale_item_id = NULL`, usando somente os snapshots da Sale; não há catálogo
+  vivo nem backfill. Se os snapshots acadêmicos históricos estiverem incompletos,
+  a RPC falha explicitamente em vez de reconstruir ou inventar o curso.
+- Para COURSE, o único Sale Item é a fonte do Contract Item e do snapshot
+  acadêmico. O writer exige posições contíguas `1..N`, cursos distintos,
+  snapshots válidos e presença de `sales.course_id` na coleção.
 
 ### Leitura aditiva
 
@@ -352,11 +363,12 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
 
 ### Estado desta etapa
 
-- Migration local:
+- Migrations:
   `supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql`.
-  Ela **não foi aplicada em Production**, que permanece com 44/44 migrations e
-  sem `courses_snapshot`. A única aplicação ocorreu em banco local efêmero do
-  GitHub Actions, descartado ao final da validação.
+  Ela está alinhada em Production como migration 45/45, com
+  `courses_snapshot` presente. A migration desta etapa é
+  `supabase/migrations/20261130090000_phase2_8a6_4_8_contract_snapshot_writer.sql`
+  e permanece apenas local.
 - Smoke transacional:
   `supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql`, com `BEGIN`/
   `ROLLBACK`, sem `COMMIT`, fixtures apenas em transação e limpeza explícita de
@@ -365,6 +377,28 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   execução em Production.
 - Nenhum contrato, item, documento FINAL, hash, matrícula ou PDF foi alterado em
   Production.
+
+## Fase 2.8A.6.4.8 — Contract Creation Multi-Item (implementação local)
+
+- `create_contract_from_sale(uuid, uuid, text)` mantém assinatura, grants,
+  `SECURITY DEFINER`, `search_path`, `row_security`, ownership, lock da Sale,
+  estado `CONFIRMED`, unicidade `contracts.sale_id` e envelope de retorno.
+- `_build_contract_items_from_sale(uuid)` é interno e não possui EXECUTE para
+  papéis de API. Ordena por `position, id`, exige posições `1..N`, valida
+  snapshots sem consultar catálogo e constrói a projeção de itens e o JSONB
+  acadêmico de seis chaves.
+- `courses_snapshot` é preenchido diretamente no `INSERT` de `contracts`; os
+  itens são inseridos e a auditoria `contracts.created` registra `item_count`,
+  `course_ids` e `contract_item_ids`. Qualquer falha reverte tudo.
+- `sales.course_id` continua obrigatório e deve pertencer aos Sale Items.
+  Não há colunas monetárias por item nem rateio; os marcadores de política
+  financeira permanecem.
+- `issue_contract`, os dois RPCs de document draft, a Edge Function e a helper
+  de matrícula possuem bloqueio defensivo para contratos MULTIPLE. Nenhum PDF
+  V1, documento FINAL ou matrícula singular pode representar vários cursos.
+- Smoke local: `supabase/tests/contract_snapshot_writer_phase_2_8a_6_4_8.sql`,
+  com atores e fixtures sintéticos em `BEGIN`/`ROLLBACK`, sem contagens fixas de
+  Production e sem dependência de usuário real sem permissão.
 
 ### Revisão independente (Etapa 02)
 
@@ -401,16 +435,19 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   `non_legacy_snapshots=0` e `temporary_roles=0`; `supabase stop` concluído.
 - PR #38 foi encerrado sem merge e a branch temporária foi excluída. O workflow
   temporário não existe em `main` nem na branch da feature.
-- Sonda final em Production (`2026-11-30T00:11:57Z`): `courses_snapshot_exists=0`,
-  `applied_migrations=44`, `contracts_count=12`, `contract_items_count=0`,
-  `scalar_course_filled=12`, `final_docs=4`, `legal_text_pending=4` e assinaturas
-  de `get_contract_detail` e `list_contracts` inalteradas.
+- A sonda histórica de `2026-11-30T00:11:57Z` foi supersedida pela validação
+  read-only posterior: `courses_snapshot_exists=1`, `applied_migrations=45`,
+  `contracts_count=12`, `contract_items_count=0`, `scalar_course_filled=12`,
+  `final_docs=4`, `legal_text_pending=4`; as assinaturas de
+  `get_contract_detail` e `list_contracts` permanecem inalteradas.
 
 ### Arquivos desta etapa
 
 ```text
 supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql
 supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql
+supabase/migrations/20261130090000_phase2_8a6_4_8_contract_snapshot_writer.sql
+supabase/tests/contract_snapshot_writer_phase_2_8a_6_4_8.sql
 src/features/contracts/contract-read-model.ts
 src/features/contracts/contract-read-model.test.ts
 docs/DATABASE.md

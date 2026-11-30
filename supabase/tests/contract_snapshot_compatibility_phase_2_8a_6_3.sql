@@ -142,8 +142,10 @@ declare
   v_incomplete_sale uuid;
   v_historical_sale uuid;
   v_historical_contract uuid;
+  v_legacy_incomplete_sale uuid;
   v_incomplete_lead uuid;
   v_historical_lead uuid;
+  v_legacy_incomplete_lead uuid;
   v_contract uuid;
   v_stage uuid;
   v_offer record;
@@ -212,21 +214,56 @@ begin
 
   insert into public.sales(
     sale_code, lead_id, person_id, student_id, course_id, course_name_snapshot, course_price_snapshot,
-    seller_user_id, sale_date, gross_value, discount_value, payment_method, installments,
-    commercial_notes, created_by, updated_by
+    course_workload_snapshot, course_modality_snapshot, seller_user_id, sale_date, gross_value,
+    discount_value, payment_method, installments, commercial_notes, created_by, updated_by
   ) select
     'VND-SMOKE-HISTORICAL', v_historical_lead, person_id, student_id, course_id, course_name_snapshot, course_price_snapshot,
-    seller_user_id, sale_date, gross_value, discount_value, payment_method, installments,
-    commercial_notes, created_by, updated_by
+    course_workload_snapshot, course_modality_snapshot, seller_user_id, sale_date, gross_value,
+    discount_value, payment_method, installments, commercial_notes, created_by, updated_by
   from public.sales where id=v_sale returning id into v_historical_sale;
   v_historical_contract := (public.create_contract_from_sale(v_historical_sale, v_person, 'historical smoke')->>'contract_id')::uuid;
   select * into v_after from public.contracts where id=v_historical_contract;
   v_historical_before := v_after;
   if v_after.offer_code_snapshot is not null
-     or v_after.course_workload_snapshot is distinct from (select workload_hours from public.courses where id=v_offer.course_id)
-     or v_after.course_modality_snapshot is distinct from (select modality from public.courses where id=v_offer.course_id) then
-    raise exception 'Historical contract fallback failed';
+     or v_after.course_workload_snapshot is distinct from (select course_workload_snapshot from public.sales where id=v_historical_sale)
+     or v_after.course_modality_snapshot is distinct from (select course_modality_snapshot from public.sales where id=v_historical_sale)
+     or v_after.courses_snapshot <> jsonb_build_array(jsonb_build_object(
+       'position', 1,
+       'course_id', (select course_id::text from public.sales where id=v_historical_sale),
+       'course_code_snapshot', null,
+       'course_name_snapshot', (select course_name_snapshot from public.sales where id=v_historical_sale),
+       'course_workload_snapshot', (select course_workload_snapshot from public.sales where id=v_historical_sale),
+       'course_modality_snapshot', (select course_modality_snapshot from public.sales where id=v_historical_sale)
+     ))
+     or (select count(*) from public.contract_items where contract_id=v_historical_contract) <> 1
+     or exists (
+       select 1 from public.contract_items
+       where contract_id=v_historical_contract and sale_item_id is not null
+     ) then
+    raise exception 'Historical contract snapshot projection failed';
   end if;
+
+  -- A historical sale without complete academic snapshots is rejected; the
+  -- writer never reconstructs or invents the missing course values.
+  insert into public.crm_leads(lead_code, person_id, stage_id, owner_user_id, status, temperature, created_by, updated_by)
+    values ('SMOKE-CONTRACT-LEGACY-INCOMPLETE', v_person, v_stage, v_user, 'WON', 'HOT', v_user, v_user)
+    returning id into v_legacy_incomplete_lead;
+  insert into public.sales(
+    sale_code, lead_id, person_id, student_id, course_id, course_name_snapshot, course_price_snapshot,
+    course_workload_snapshot, course_modality_snapshot, seller_user_id, sale_date, gross_value, discount_value,
+    payment_method, installments, commercial_notes, created_by, updated_by
+  ) select
+    'VND-SMOKE-LEGACY-INCOMPLETE', v_legacy_incomplete_lead, person_id, student_id, course_id,
+    course_name_snapshot, course_price_snapshot, null, null, seller_user_id, sale_date, gross_value,
+    discount_value, payment_method, installments, commercial_notes, created_by, updated_by
+  from public.sales where id=v_sale returning id into v_legacy_incomplete_sale;
+  begin
+    perform public.create_contract_from_sale(v_legacy_incomplete_sale, v_person, null);
+    raise exception 'Incomplete legacy sale was accepted';
+  exception when others then
+    v_error:=sqlerrm;
+    if v_error not like '%Legacy sale academic snapshots are incomplete%' then raise; end if;
+  end;
 
   v_contract := (public.create_contract_from_sale(v_sale, v_person, 'snapshot smoke')->>'contract_id')::uuid;
   select * into v_before from public.contracts where id=v_contract;
