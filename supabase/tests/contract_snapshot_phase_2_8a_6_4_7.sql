@@ -572,8 +572,8 @@ begin
   if not v_ok then raise exception 'Detail payload lost a legacy or additive key'; end if;
 
   if (v_data::jsonb -> 'item_count')::integer <> 2
-     or json_array_length(v_data::jsonb -> 'items') <> 2
-     or json_array_length(v_data::jsonb -> 'courses_snapshot') <> 2 then
+     or jsonb_array_length(v_data::jsonb -> 'items') <> 2
+     or jsonb_array_length(v_data::jsonb -> 'courses_snapshot') <> 2 then
     raise exception 'Detail item_count / items / courses_snapshot mismatch';
   end if;
   if (v_data::jsonb -> 'items' -> 0 ->> 'position')::integer <> 1
@@ -593,7 +593,7 @@ begin
 
   -- Historical contract: empty snapshot, zero items, scalar course intact.
   v_data := public.get_contract_detail(v_template.id)::json;
-  if json_array_length(v_data::jsonb -> 'courses_snapshot') <> 0
+  if jsonb_array_length(v_data::jsonb -> 'courses_snapshot') <> 0
      or (v_data::jsonb -> 'item_count')::integer <> 0
      or coalesce(v_data::jsonb ->> 'course_name_snapshot', '') = '' then
     raise exception 'Historical contract lost its LEGACY shape';
@@ -632,7 +632,7 @@ begin
   values (v_owner_actor, v_temp_view_all_role);
 
   v_data := public.list_contracts(null, null, null, null, null, null, 1, 1);
-  if json_array_length(v_data::jsonb -> 'data') <> 1
+  if jsonb_array_length(v_data::jsonb -> 'data') <> 1
      or (v_data::jsonb ->> 'page')::integer <> 1
      or (v_data::jsonb ->> 'page_size')::integer <> 1
      or (v_data::jsonb ->> 'total')::bigint <> v_before_contracts + 1 then
