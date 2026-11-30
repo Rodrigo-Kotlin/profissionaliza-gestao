@@ -332,9 +332,12 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   qualquer contrato MULTIPLE até `CONTRACT_PF_V2`, aprovação jurídica e o
   desenho de N matrículas.
 - Para LEGACY sem `sale_items`, é criado um Contract Item sintético com
-  `sale_item_id = NULL`, usando somente os snapshots da Sale; não há catálogo
-  vivo nem backfill. Se os snapshots acadêmicos históricos estiverem incompletos,
-  a RPC falha explicitamente em vez de reconstruir ou inventar o curso.
+  `sale_item_id = NULL`; snapshots válidos da Sale têm precedência e não há
+  backfill. A partir da Fase 2.8A.6.4.10, apenas para venda LEGACY sem
+  `offer_id` e com snapshot de modalidade/carga ausente, o writer completa os
+  campos nulos a partir do curso quando a modalidade é inequívoca e compatível
+  (`PRESENCIAL`, `ONLINE` ou `HIBRIDO`). Modalidade ambígua, curso ausente ou
+  snapshot inválido falham explicitamente; nenhum valor é inventado.
 - Para COURSE, o único Sale Item é a fonte do Contract Item e do snapshot
   acadêmico. O writer exige posições contíguas `1..N`, cursos distintos,
   snapshots válidos e presença de `sales.course_id` na coleção.
@@ -452,6 +455,36 @@ src/features/contracts/contract-read-model.ts
 src/features/contracts/contract-read-model.test.ts
 docs/DATABASE.md
 ```
+
+## Fase 2.8A.6.4.10 — Compatibilidade contratual legada (correção local)
+
+- Migration forward-only:
+  `supabase/migrations/20261130120000_phase2_8a6_4_10_legacy_contract_compatibility.sql`.
+  Ela não altera a migration 46 homologada nem o SHA
+  `2ecd9f8c72d2b17fcf64729595d79603d260c91da63e8cd0a59146d1694cd9e7`.
+- Causa-raiz: o writer da 2.8A.6.3 (e anteriores) usava o curso vivo
+  (`courses.modality` e `courses.workload_hours`) para vendas não comerciais.
+  A migration 46 passou a exigir os snapshots acadêmicos completos da Sale; três
+  vendas LEGACY `CONFIRMED`, sem contrato, têm modalidade e carga nulas e
+  passaram a falhar.
+- Regra de compatibilidade: o fallback para o curso só ocorre quando há zero
+  `sale_items`, `offer_id` é nulo e o snapshot correspondente é nulo. Snapshots
+  presentes e válidos sempre prevalecem. Modalidade de curso fora de
+  `PRESENCIAL`/`ONLINE`/`HIBRIDO`, curso ausente, snapshot inválido ou venda
+  comercial com zero itens falham com erro explícito.
+- As proteções `COURSE` e `MULTIPLE` permanecem: itens exigem snapshots
+  completos, `ONLINE_CATALOG` e `CONTRACT_PF_V2` continuam bloqueados, e
+  `issue_contract`, drafts documentais e matrícula continuam rejeitando
+  contratos com múltiplos cursos.
+- Nenhuma tabela é reescrita, nenhum backfill é executado e nenhum dado de Sale,
+  Contract, Contract Item, documento ou matrícula é alterado.
+- Smoke transacional:
+  `supabase/tests/contract_snapshot_writer_legacy_phase_2_8a_6_4_10.sql`, com
+  `BEGIN`/`ROLLBACK`, sem `COMMIT`, cobrindo os cenários LEGACY, COURSE,
+  MULTIPLE, contagem inconsistente, snapshot manipulado, contrato existente,
+  repetição e falha de leitura.
+- A migration 46 e o PR #39 permanecem intactos. A correção será integrada
+  somente após aprovação expressa; Production não foi alterada.
 
 ## Cuidado com db reset remoto
 
