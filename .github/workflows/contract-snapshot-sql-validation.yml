@@ -140,7 +140,7 @@ jobs:
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f /tmp/contract_snapshot_fixtures.sql
 
       - name: Run contract snapshot rollback smoke
-        run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/contract_snapshot_phase_2_8a6_4_7.sql
+        run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql
 
       - name: Verify no persistent smoke fixtures
         run: |
