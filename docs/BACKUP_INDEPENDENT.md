@@ -26,6 +26,72 @@ habilitada e confirmada.
 Até que BitLocker e as ferramentas pendentes sejam configurados, o estado é
 `BACKUP_KIT_REQUIRES_CORRECTIONS`, não `BACKUP_KIT_READY_FOR_FIRST_EXECUTION`.
 
+## Etapa 03 — preparação do Windows
+
+Diagnóstico local realizado sem acesso ao Supabase:
+
+- Windows 10 Home Single Language, 64-bit, versão 26H2, build 26300.10075.
+- TPM presente, pronto, habilitado e ativado; fabricante Intel,
+  firmware `500.14.0.0`.
+- Cmdlets BitLocker estão disponíveis, mas D: está
+  `FullyDecrypted`, `ProtectionStatus=Off`, sem protetores de chave.
+- A política `PreventDeviceEncryption=1` está registrada.
+- Windows RE está habilitado.
+- A conta atual pertence a Administrators, mas a sessão não está elevada;
+  habilitar criptografia exigirá uma sessão administrativa aprovada.
+- `winget` está disponível e apenas consultou o catálogo:
+  PowerShell `7.7.0.0`, PostgreSQL 17 `17.12-2` e age `1.4.0`.
+- PowerShell 7, PostgreSQL Client Tools e age ainda não estão instalados.
+
+Nenhuma instalação, alteração de BitLocker, geração de chave ou conexão
+externa foi realizada.
+
+### Procedimento aprovado somente após autorização
+
+1. Confirmar se a licença/política do Windows Home permite a criptografia de
+   volume de dados necessária. Se não permitir, usar Windows Pro/Enterprise
+   aprovado ou solução de volume criptografado compatível, sem remover o
+   bloqueio do script.
+2. Registrar a recovery key em cofre/mídia separada antes de iniciar.
+3. Abrir PowerShell elevado e habilitar a proteção conforme política
+   corporativa. O comando `Enable-BitLocker` não foi executado.
+4. Confirmar `FullyEncrypted`, `ProtectionStatus=On` e existência de
+   `KeyProtector` antes de qualquer backup.
+5. Instalar somente os clientes oficiais, após aprovação:
+
+   ```powershell
+   winget install --id Microsoft.PowerShell --source winget
+   winget install --id PostgreSQL.PostgreSQL.17 --source winget
+   winget install --id FiloSottile.age --source winget
+   ```
+
+   Os comandos acima são somente um plano; não foram executados.
+6. Validar `pwsh --version`, `pg_dump --version`, `pg_restore --version`,
+   `psql --version` e `age --version`, verificando PostgreSQL 17.x.
+
+O Windows Home e a política `PreventDeviceEncryption=1` são o principal
+bloqueio atual. Não é permitido contornar esse bloqueio alterando o script
+para aceitar D: sem criptografia.
+
+### Credenciais para o Task Scheduler
+
+A tarefa não deve receber credenciais em argumentos. O mecanismo ainda precisa
+ser escolhido e aprovado. Opções aceitáveis são um cofre corporativo
+integrado ao contexto da conta operacional ou um bootstrap local protegido por
+DPAPI/ACL, fora do Git e fora dos manifests, que injete as variáveis somente
+em memória no processo filho e limpe o ambiente ao terminar.
+
+Não usar `.env`, argumentos do Agendador, logs, `cmdkey` como armazenamento de
+segredos recuperáveis ou arquivos plaintext. Nenhuma credencial real foi
+solicitada ou alterada.
+
+### Testes sintéticos
+
+Os testes de ACL, caminho fora do Git e guardas de execução foram realizados.
+Os testes sintéticos de age, TAR e `pg_restore` permanecem pendentes até a
+instalação autorizada das ferramentas. Não foram usados documentos reais nem
+dados de Production.
+
 Após autorização formal e definição da custódia da chave de recuperação, um
 administrador poderá habilitar BitLocker em D: com a política corporativa
 aprovada (por exemplo, `Enable-BitLocker` com XTS-AES e escrow da recovery key).
