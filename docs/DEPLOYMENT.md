@@ -178,6 +178,54 @@ O deploy do frontend não altera o banco. Evite cache agressivo (nunca cachear S
 
 - **Nunca versionar** `.env`, `service_role`, senha de banco, tokens Cloudflare/GitHub.
 - Dependência de autorização está no Supabase (Auth/RLS/RBAC/RPC), não na UI.
+
+## Readiness de Production — auditoria de backup (Etapa 04)
+
+Auditoria somente leitura executada em 2026-12-01 para o projeto
+`epjshcgsjvrydwuyqixi`:
+
+- `supabase projects list`: projeto `ACTIVE_HEALTHY`, região `sa-east-1`,
+  PostgreSQL 17.11.0.003.
+- `supabase backups list --project-ref epjshcgsjvrydwuyqixi
+  --output-format json`: `walg_enabled=true`, `pitr_enabled=false`,
+  `backups=[]`, `physical_backup_data={}`.
+- `supabase migration list --linked`: 45 migrations remotas; as migrations
+  `20261130090000` e `20261130120000` permanecem locais/pendentes.
+- Storage remoto: bucket `contract-documents`; a listagem recursiva retornou
+  quatro objetos. Nenhum conteúdo foi baixado.
+- `supabase functions list`: quatro Edge Functions ativas, com versões remotas
+  registradas. Esta consulta não altera nem publica funções.
+- `supabase secrets list`: somente nomes/metadados foram consultados; valores
+  não foram registrados. O plano/tier não foi exposto pela CLI e permanece
+  pendente de confirmação no Dashboard.
+
+Conclusão: `PRODUCTION_BACKUP_NOT_VERIFIED`. A presença de WAL-G não prova a
+existência de uma janela restaurável; PITR está desabilitado e não há backups
+listados. As estatísticas de tabela foram consultadas apenas como metadados,
+sem exportação de dados. A consulta de estatísticas gerais/roles não teve
+conexão suficiente, portanto não é usada como evidência de recuperação.
+
+### Plano aprovado para execução futura
+
+1. Confirmar no Dashboard o plano, retenção e mecanismo de restore.
+2. Gerar backup nativo disponível ou dump lógico autorizado, separado em
+   roles, schema, dados e histórico de `supabase_migrations`.
+3. Registrar manifesto, timestamp, responsável e SHA-256 em armazenamento
+   criptografado com acesso restrito.
+4. Proteger Storage separadamente: bucket/configuração, manifesto de objetos,
+   metadados e arquivos físicos. Backups PostgreSQL não restauram os objetos
+   do Storage.
+5. Preservar separadamente código/versões das Edge Functions, configuração
+   Cloudflare, nomes de secrets e referências de configuração; nunca exportar
+   valores secretos para logs.
+6. Restaurar a cópia em projeto isolado autorizado, sem tocar Production.
+7. Validar schema, constraints, RLS, grants, Auth, migrations, Storage,
+   documentos e hashes; somente então considerar a janela de implantação.
+
+O procedimento futuro deve observar a documentação oficial do Supabase:
+backups diários não incluem objetos do Storage nem senhas de roles customizadas,
+e restore substitui o estado do banco. RPO/RTO continuam **não estimados** até
+haver backup disponível e teste de restauração concluído.
 - `public/_headers` aplica headers de segurança versionados.
 - As Edge Functions documentais aceitam somente a origem Production e previews Pages de uma etiqueta; CORS não usa wildcard.
 - `contract-documents` é privado e acessado por Edge Functions, nunca por policies permissivas no browser.
