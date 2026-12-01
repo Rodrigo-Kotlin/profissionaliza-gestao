@@ -271,11 +271,12 @@ Campos e integridade:
 - Não há backfill: contratos já emitidos/assinados permanecem com snapshots
   escalares em `contracts` e continuam retornando uma lista vazia pela RPC.
 - Nenhum contrato, documento FINAL, hash, matrícula, venda ou PDF existente é
-  alterado. A assinatura e o comportamento de `create_contract_from_sale`
-  permanecem os mesmos.
-- Esta etapa é estrutural: não cria itens automaticamente, não altera
-  Enrollments e não implementa `ONLINE_CATALOG`. A validação da procedência de
-  `sale_item_id` e a gravação dos itens ficam para uma RPC futura e confiável.
+  alterado. A assinatura e a compatibilidade LEGACY/COURSE de
+  `create_contract_from_sale` permanecem os mesmos; a nova projeção só atua na
+  criação de contratos futuros.
+- A criação de itens agora é feita apenas pela RPC confiável de contratos,
+  dentro da mesma transação do contrato. Enrollments não são alterados e
+  `ONLINE_CATALOG` continua bloqueado no backend.
 - A consolidação dos snapshots atuais de `contracts` em um campo
   `courses_snapshot` é tratada na Fase 2.8A.6.4.7, sem backfill e sem Writer.
 
@@ -286,7 +287,7 @@ supabase/migrations/20261128090000_phase2_8a6_4_6_contract_items_core.sql
 supabase/tests/contract_items_core_phase_2_8a_6_4_6.sql
 ```
 
-A migration `20261128090000` está aplicada em Production (44/44 migrations
+A migration `20261128090000` está aplicada em Production (45/45 migrations
 sincronizadas). O smoke usa `BEGIN`/`ROLLBACK` e não persiste fixtures; o smoke
 completo não foi executado em Production por ausência de usuário sem
 `contracts.view`, sendo substituído por sonda transacional mínima de leitura.
@@ -325,8 +326,21 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   por papéis de API. Atualizações legítimas de DRAFT (contratante/notas) e as
   transições `DRAFT → PENDING_SIGNATURE → SIGNED` não tocam a coluna e seguem
   funcionando.
-- Não há Writer nesta etapa: `SNAPSHOT_WRITER_DEFERRED_TO_FUTURE_REVIEWED_MIGRATION`.
-  A criação de contratos multi-curso exigirá migration revisada específica.
+- O writer local materializa `courses_snapshot` no `INSERT` de `contracts` e
+  cria os `contract_items` na mesma transação. A projeção suporta LEGACY,
+  COURSE e 1–5 itens estruturais, mas o backend rejeita `ONLINE_CATALOG` e
+  qualquer contrato MULTIPLE até `CONTRACT_PF_V2`, aprovação jurídica e o
+  desenho de N matrículas.
+- Para LEGACY sem `sale_items`, é criado um Contract Item sintético com
+  `sale_item_id = NULL`; snapshots válidos da Sale têm precedência e não há
+  backfill. A partir da Fase 2.8A.6.4.10, apenas para venda LEGACY sem
+  `offer_id` e com snapshot de modalidade/carga ausente, o writer completa os
+  campos nulos a partir do curso quando a modalidade é inequívoca e compatível
+  (`PRESENCIAL`, `ONLINE` ou `HIBRIDO`). Modalidade ambígua, curso ausente ou
+  snapshot inválido falham explicitamente; nenhum valor é inventado.
+- Para COURSE, o único Sale Item é a fonte do Contract Item e do snapshot
+  acadêmico. O writer exige posições contíguas `1..N`, cursos distintos,
+  snapshots válidos e presença de `sales.course_id` na coleção.
 
 ### Leitura aditiva
 
@@ -352,11 +366,12 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
 
 ### Estado desta etapa
 
-- Migration local:
+- Migrations:
   `supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql`.
-  Ela **não foi aplicada em Production**, que permanece com 44/44 migrations e
-  sem `courses_snapshot`. A única aplicação ocorreu em banco local efêmero do
-  GitHub Actions, descartado ao final da validação.
+  Ela está alinhada em Production como migration 45/45, com
+  `courses_snapshot` presente. A migration desta etapa é
+  `supabase/migrations/20261130090000_phase2_8a6_4_8_contract_snapshot_writer.sql`
+  e permanece apenas local.
 - Smoke transacional:
   `supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql`, com `BEGIN`/
   `ROLLBACK`, sem `COMMIT`, fixtures apenas em transação e limpeza explícita de
@@ -365,6 +380,28 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   execução em Production.
 - Nenhum contrato, item, documento FINAL, hash, matrícula ou PDF foi alterado em
   Production.
+
+## Fase 2.8A.6.4.8 — Contract Creation Multi-Item (implementação local)
+
+- `create_contract_from_sale(uuid, uuid, text)` mantém assinatura, grants,
+  `SECURITY DEFINER`, `search_path`, `row_security`, ownership, lock da Sale,
+  estado `CONFIRMED`, unicidade `contracts.sale_id` e envelope de retorno.
+- `_build_contract_items_from_sale(uuid)` é interno e não possui EXECUTE para
+  papéis de API. Ordena por `position, id`, exige posições `1..N`, valida
+  snapshots sem consultar catálogo e constrói a projeção de itens e o JSONB
+  acadêmico de seis chaves.
+- `courses_snapshot` é preenchido diretamente no `INSERT` de `contracts`; os
+  itens são inseridos e a auditoria `contracts.created` registra `item_count`,
+  `course_ids` e `contract_item_ids`. Qualquer falha reverte tudo.
+- `sales.course_id` continua obrigatório e deve pertencer aos Sale Items.
+  Não há colunas monetárias por item nem rateio; os marcadores de política
+  financeira permanecem.
+- `issue_contract`, os dois RPCs de document draft, a Edge Function e a helper
+  de matrícula possuem bloqueio defensivo para contratos MULTIPLE. Nenhum PDF
+  V1, documento FINAL ou matrícula singular pode representar vários cursos.
+- Smoke local: `supabase/tests/contract_snapshot_writer_phase_2_8a_6_4_8.sql`,
+  com atores e fixtures sintéticos em `BEGIN`/`ROLLBACK`, sem contagens fixas de
+  Production e sem dependência de usuário real sem permissão.
 
 ### Revisão independente (Etapa 02)
 
@@ -401,20 +438,113 @@ Nenhum contrato, documento, hash ou matrícula foi alterado em Production.
   `non_legacy_snapshots=0` e `temporary_roles=0`; `supabase stop` concluído.
 - PR #38 foi encerrado sem merge e a branch temporária foi excluída. O workflow
   temporário não existe em `main` nem na branch da feature.
-- Sonda final em Production (`2026-11-30T00:11:57Z`): `courses_snapshot_exists=0`,
-  `applied_migrations=44`, `contracts_count=12`, `contract_items_count=0`,
-  `scalar_course_filled=12`, `final_docs=4`, `legal_text_pending=4` e assinaturas
-  de `get_contract_detail` e `list_contracts` inalteradas.
+- A sonda histórica de `2026-11-30T00:11:57Z` foi supersedida pela validação
+  read-only posterior: `courses_snapshot_exists=1`, `applied_migrations=45`,
+  `contracts_count=12`, `contract_items_count=0`, `scalar_course_filled=12`,
+  `final_docs=4`, `legal_text_pending=4`; as assinaturas de
+  `get_contract_detail` e `list_contracts` permanecem inalteradas.
 
 ### Arquivos desta etapa
 
 ```text
 supabase/migrations/20261129090000_phase2_8a6_4_7_contract_snapshot.sql
 supabase/tests/contract_snapshot_phase_2_8a_6_4_7.sql
+supabase/migrations/20261130090000_phase2_8a6_4_8_contract_snapshot_writer.sql
+supabase/tests/contract_snapshot_writer_phase_2_8a_6_4_8.sql
 src/features/contracts/contract-read-model.ts
 src/features/contracts/contract-read-model.test.ts
 docs/DATABASE.md
 ```
+
+## Fase 2.8A.6.4.10 — Compatibilidade contratual legada (correção local)
+
+- Migration forward-only:
+  `supabase/migrations/20261130120000_phase2_8a6_4_10_legacy_contract_compatibility.sql`.
+  Ela não altera a migration 46 homologada nem o SHA
+  `2ecd9f8c72d2b17fcf64729595d79603d260c91da63e8cd0a59146d1694cd9e7`.
+- Causa-raiz: o writer da 2.8A.6.3 (e anteriores) usava o curso vivo
+  (`courses.modality` e `courses.workload_hours`) para vendas não comerciais.
+  A migration 46 passou a exigir os snapshots acadêmicos completos da Sale; três
+  vendas LEGACY `CONFIRMED`, sem contrato, têm modalidade e carga nulas e
+  passaram a falhar.
+- Regra de compatibilidade: o fallback para o curso só ocorre quando há zero
+  `sale_items`, `offer_id` é nulo e o snapshot correspondente é nulo. Snapshots
+  presentes e válidos sempre prevalecem. Modalidade de curso fora de
+  `PRESENCIAL`/`ONLINE`/`HIBRIDO`, curso ausente, snapshot inválido ou venda
+  comercial com zero itens falham com erro explícito.
+- As proteções `COURSE` e `MULTIPLE` permanecem: itens exigem snapshots
+  completos, `ONLINE_CATALOG` e `CONTRACT_PF_V2` continuam bloqueados, e
+  `issue_contract`, drafts documentais e matrícula continuam rejeitando
+  contratos com múltiplos cursos.
+- Nenhuma tabela é reescrita, nenhum backfill é executado e nenhum dado de Sale,
+  Contract, Contract Item, documento ou matrícula é alterado.
+- Smoke transacional:
+  `supabase/tests/contract_snapshot_writer_legacy_phase_2_8a_6_4_10.sql`, com
+  `BEGIN`/`ROLLBACK`, sem `COMMIT`, cobrindo os cenários LEGACY, COURSE,
+  MULTIPLE, contagem inconsistente, snapshot manipulado, contrato existente,
+  repetição e falha de leitura.
+- Validação isolada em runner efêmero (runs `46489876279` e `46491447912`,
+  artefato final em `f508062`): com apenas a migration 46, o smoke falhou em
+  `Legacy sale academic snapshots are incomplete`; após aplicar a migration 47,
+  `migration_47=1`, `migrations=47`, `NOTICE: legacy contract compatibility
+  smoke passed`, `BEGIN`/`DO`/`ROLLBACK`, exit code zero. Depois do rollback:
+  `contracts=0`, `contract_items=0`, `contract_documents=0`, `enrollments=0`,
+  `temporary_roles=0`. O SHA da migration 46 foi conferido antes da execução.
+- Integração ao PR #39 por `fast-forward` a partir de `adfecb3`: HEAD passou a
+  `8f3b366`, mantendo a migration 46 byte-idêntica. O SHA canonical do blob da
+  migration 47 executado no CI é
+  `a7e3e182b4f645fc91ae985531e2005c6e79930d764410bf060be552c7a7aad2` (o
+  checkout Windows converte CRLF e produz `bb2fa74407fa6ff4aa7588e318bf31bb1c10646c4d6b5ca178e7ad0c3438d282`).
+- Validação conjunta em banco efêmero (run `46658559053`): as 47 migrations
+  foram aplicadas em ordem (`migrations=47`, `migration_46=1`, `migration_47=1`,
+  `last_version=20261130120000`) sobre baseline sintético
+  `sales=15`, `contracts=12`, status `DRAFT:2,PENDING_SIGNATURE:4,SIGNED:6`.
+  Os três smokes rodaram no mesmo banco com `ON_ERROR_STOP=1`: 4.8
+  (`smoke48_exit=0`, `contract snapshot writer smoke passed`), 4.6.3
+  (`smoke463_exit=0`, `contract snapshot compatibility static smoke passed` e
+  `commercial Sale RPC static smoke passed`) e 4.10
+  (`smoke410_exit=0`, `legacy contract compatibility smoke passed`). Todos
+  emitiram `BEGIN`/`ROLLBACK`, nenhum `COMMIT`, nenhum warning de arquivo
+  ignorado e os deltas de integridade final foram idênticos ao baseline.
+- Para manter a asserção 4.6.3 compatível com a regra da 47, o cenário LEGACY
+  incompleto passou a usar nome de curso em branco — ainda rejeitado — enquanto
+  a ausência de modalidade/carga é coberta pelo fallback controlado do smoke
+  4.10. O guard comercial original permanece inalterado.
+- Limitação de auditoria: o evento `contracts.created` registra `course_ids`,
+  `item_count` e snapshots, mas não identifica se um item LEGACY veio de
+  snapshots explícitos ou do fallback controlado do catálogo. A correção não
+  altera esse contrato documental. Recomendação aditiva, fora deste escopo:
+  incluir `items_source` (`SALE_ITEM`, `LEGACY_SNAPSHOT`,
+  `LEGACY_CATALOG_FALLBACK`) no metadata do evento em migration futura.
+- Production não foi alterada: sem `db push`, sem aplicação das migrations 46/47
+  no projeto linked, sem deploy de Edge Function e sem merge na `main`.
+
+## Etapa 03 — homologação complementar
+
+- O `npm audit --omit=dev` inicial encontrou duas entradas: `react-router`
+  transitivo em `7.18.3` (alto, GHSA-2rq8-3rm6-2w8f/CVE-2026-139995 e
+  advisories relacionados de prototype pollution/XSS) e `react-router-dom`
+  direto em `7.18.3` (moderado). O aplicativo é SPA com `createBrowserRouter`,
+  sem SSR/RSC, mas a correção mínima compatível foi aplicada para `7.18.7`,
+  atualizando também `react-router`; `npm audit --omit=dev` passou com zero
+  vulnerabilidades e `npm ls` ficou sem problemas.
+- Homologação Edge integrada no run
+  `46680581823`: banco efêmero com 47 migrations, Edge Function servida
+  localmente e usuários criados pelo GoTrue Admin API. LEGACY e COURSE
+  retornaram HTTP 200; MULTIPLE de 2 e 5 cursos e payload inconsistente
+  retornaram HTTP 409; anônimo 401; sem permissão 403; não proprietário 404;
+  repetição idempotente HTTP 200. O run marcou
+  `EDGE_INTEGRATION_RUNTIME_PASS`, com `multiple_document_rows=0` para os
+  bloqueios MULTIPLE. O teste unitário Deno também passou.
+- Concorrência real com duas sessões PostgreSQL no mesmo run:
+  `session_a_exit=0`, `session_b_exit=3`, `concurrency_contracts=1`,
+  `concurrency_items=1`, `concurrency_audits=1`,
+  `concurrency_enrollments=0`, com `CONCURRENCY_RUNTIME_PASS`. A segunda
+  sessão foi rejeitada após o lock/guarda de duplicidade; não houve contrato,
+  item, auditoria ou matrícula parcial adicional.
+- A auditoria de backup de Production permanece somente leitura e sem
+  evidência nova de PITR/restauração: `PRODUCTION_BACKUP_NOT_VERIFIED`.
+  Nenhum backup, restore, migration, deploy ou mutação foi executado.
 
 ## Cuidado com db reset remoto
 
