@@ -519,6 +519,33 @@ docs/DATABASE.md
 - Production não foi alterada: sem `db push`, sem aplicação das migrations 46/47
   no projeto linked, sem deploy de Edge Function e sem merge na `main`.
 
+## Etapa 03 — homologação complementar
+
+- O `npm audit --omit=dev` inicial encontrou duas entradas: `react-router`
+  transitivo em `7.18.3` (alto, GHSA-2rq8-3rm6-2w8f/CVE-2026-139995 e
+  advisories relacionados de prototype pollution/XSS) e `react-router-dom`
+  direto em `7.18.3` (moderado). O aplicativo é SPA com `createBrowserRouter`,
+  sem SSR/RSC, mas a correção mínima compatível foi aplicada para `7.18.7`,
+  atualizando também `react-router`; `npm audit --omit=dev` passou com zero
+  vulnerabilidades e `npm ls` ficou sem problemas.
+- Homologação Edge integrada no run
+  `46680581823`: banco efêmero com 47 migrations, Edge Function servida
+  localmente e usuários criados pelo GoTrue Admin API. LEGACY e COURSE
+  retornaram HTTP 200; MULTIPLE de 2 e 5 cursos e payload inconsistente
+  retornaram HTTP 409; anônimo 401; sem permissão 403; não proprietário 404;
+  repetição idempotente HTTP 200. O run marcou
+  `EDGE_INTEGRATION_RUNTIME_PASS`, com `multiple_document_rows=0` para os
+  bloqueios MULTIPLE. O teste unitário Deno também passou.
+- Concorrência real com duas sessões PostgreSQL no mesmo run:
+  `session_a_exit=0`, `session_b_exit=3`, `concurrency_contracts=1`,
+  `concurrency_items=1`, `concurrency_audits=1`,
+  `concurrency_enrollments=0`, com `CONCURRENCY_RUNTIME_PASS`. A segunda
+  sessão foi rejeitada após o lock/guarda de duplicidade; não houve contrato,
+  item, auditoria ou matrícula parcial adicional.
+- A auditoria de backup de Production permanece somente leitura e sem
+  evidência nova de PITR/restauração: `PRODUCTION_BACKUP_NOT_VERIFIED`.
+  Nenhum backup, restore, migration, deploy ou mutação foi executado.
+
 ## Cuidado com db reset remoto
 
 **NÃO** executar `npx supabase db reset --linked` sem autorização explícita. Esse comando é destrutivo e é proibido no Production controlado. Use o banco local para resets.
