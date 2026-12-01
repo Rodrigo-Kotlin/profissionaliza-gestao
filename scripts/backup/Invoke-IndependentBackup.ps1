@@ -10,6 +10,9 @@ param(
   [string]$Bucket = 'contract-documents',
   [string]$SupabaseUrl = $env:SUPABASE_URL,
   [string]$DatabaseUrl = $env:SUPABASE_DB_URL,
+  [ValidateSet('BitLocker', 'VeraCrypt')]
+  [string]$EncryptionProvider = 'BitLocker',
+  [string]$VeraCryptExecutable = 'veracrypt.exe',
   [switch]$IncludeManagedSchemas,
   [switch]$Execute,
   [switch]$ConfirmProductionReadOnly
@@ -57,9 +60,22 @@ function Protect-Directory([string]$Path) {
   Set-Acl -Path $Path -AclObject $acl
 }
 
-function Assert-BitLocker([string]$Path) {
-  if ([IO.Path]::GetPathRoot($Path) -ne 'D:\') {
-    throw "BackupRoot must be on D: for this hardened configuration: $Path"
+function Assert-EncryptedVolume([string]$Path) {
+  $drive = [IO.Path]::GetPathRoot($Path)
+  if ($EncryptionProvider -eq 'VeraCrypt') {
+    $command = Get-Command $VeraCryptExecutable -ErrorAction SilentlyContinue
+    if ($null -eq $command) {
+      throw "VeraCrypt executable not found: $VeraCryptExecutable"
+    }
+    $mounted = @(& $command.Source /text /list /silent 2>$null)
+    if ($LASTEXITCODE -ne 0 -or
+        -not (($mounted -join "`n") -match [regex]::Escape($drive))) {
+      throw "BackupRoot is not proven to be a mounted VeraCrypt volume: $drive"
+    }
+    return
+  }
+  if ($drive -ne 'D:\') {
+    throw "BackupRoot must be on D: for the BitLocker configuration: $Path"
   }
   $volume = Get-BitLockerVolume -MountPoint 'D:' -ErrorAction Stop
   if ($volume.VolumeStatus -ne 'FullyEncrypted' -or $volume.ProtectionStatus -ne 'On') {
@@ -138,7 +154,7 @@ Require-Command 'tar'
 Require-Command 'age'
 
 $root = Assert-ExternalPath $BackupRoot
-Assert-BitLocker $root
+Assert-EncryptedVolume $root
 $backupRoot = Join-Path $root 'backups'
 $manifestRoot = Join-Path $root 'manifests'
 $logRoot = Join-Path $root 'logs'

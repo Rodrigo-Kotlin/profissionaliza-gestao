@@ -7,6 +7,9 @@ param(
   [string]$BackupRoot,
   [Parameter(Mandatory = $true)]
   [string]$AgeRecipient,
+  [ValidateSet('BitLocker', 'VeraCrypt')]
+  [string]$EncryptionProvider = 'BitLocker',
+  [string]$VeraCryptExecutable = 'veracrypt.exe',
   [string]$PowerShell = 'pwsh.exe',
   [string]$Time = '02:00',
   [switch]$Execute
@@ -27,6 +30,7 @@ if ([IO.Path]::GetFullPath($BackupRoot).StartsWith(
 $action = New-ScheduledTaskAction -Execute $PowerShell -Argument (
   "-NoLogo -NoProfile -NonInteractive -File `"$BackupScript`" " +
   "-BackupRoot `"$BackupRoot`" -AgeRecipient `"$AgeRecipient`" " +
+  "-EncryptionProvider $EncryptionProvider -VeraCryptExecutable `"$VeraCryptExecutable`" " +
   '-IncludeManagedSchemas -Execute -ConfirmProductionReadOnly'
 )
 $trigger = New-ScheduledTaskTrigger -Daily -At $Time

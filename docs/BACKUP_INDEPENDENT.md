@@ -73,6 +73,38 @@ O Windows Home e a política `PreventDeviceEncryption=1` são o principal
 bloqueio atual. Não é permitido contornar esse bloqueio alterando o script
 para aceitar D: sem criptografia.
 
+### Alternativa VeraCrypt
+
+VeraCrypt é uma alternativa gratuita viável para um **container dedicado**
+armazenado em D: e montado em outra letra, por exemplo `V:`. O backup deve
+então usar `V:\Backups\profissionaliza-gestao`, e não gravar staging
+plaintext no D: físico. Não se recomenda alterar partições nem transformar o
+D: atual em volume VeraCrypt nesta etapa.
+
+Fonte oficial consultada: VeraCrypt 1.26.31, com instalador Windows, assinatura
+PGP e hashes SHA-256/SHA-512 publicados em
+<https://www.veracrypt.fr/en/Downloads.html>.
+
+Referências de instalação controlada:
+
+- PowerShell 7: <https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows>
+- PostgreSQL Windows/client binaries: <https://www.postgresql.org/download/windows/>
+- age releases: <https://github.com/FiloSottile/age/releases>
+
+O `age` 1.4.0 disponível no catálogo consultado usa chaves pós-quânticas por
+padrão; a identidade privada deve ser gerada somente após aprovação e nunca
+deve ser enviada ao repositório.
+
+O script aceita `-EncryptionProvider VeraCrypt` e só prossegue se o executável
+VeraCrypt listar a letra de montagem informada. Esse teste não foi executado
+porque VeraCrypt não está instalado. A senha do volume, keyfiles e recovery
+material devem permanecer fora do Git, dos manifests e da máquina de backup
+isoladamente; deve existir uma cópia protegida em mídia separada.
+
+O container precisa ser montado antes da tarefa e desmontado depois. Se o
+Agendador não puder fazer isso com uma conta operacional segura, a tarefa não
+deve ser registrada. O guard BitLocker continua sendo o padrão.
+
 ### Credenciais para o Task Scheduler
 
 A tarefa não deve receber credenciais em argumentos. O mecanismo ainda precisa
