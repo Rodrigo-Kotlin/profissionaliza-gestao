@@ -45,6 +45,9 @@ Thumbs.db
 *.swo
 *~
 *.tmp
+*.tar.gz.age
+SUCCESS.json
+manifest.json
 
 # IDE
 .vscode/*
