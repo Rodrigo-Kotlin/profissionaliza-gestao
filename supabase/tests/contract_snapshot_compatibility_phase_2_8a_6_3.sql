@@ -209,7 +209,7 @@ begin
     raise exception 'Incomplete commercial sale was accepted';
   exception when others then
     v_error:=sqlerrm;
-    if v_error not like '%Commercial sale snapshots are incomplete%' then raise; end if;
+    if v_error not like '%Commercial sale academic snapshots are incomplete%' then raise; end if;
   end;
 
   insert into public.sales(
@@ -243,8 +243,9 @@ begin
     raise exception 'Historical contract snapshot projection failed';
   end if;
 
-  -- A historical sale without complete academic snapshots is rejected; the
-  -- writer never reconstructs or invents the missing course values.
+  -- A historical sale missing a mandatory academic identifier is rejected.
+  -- Migration 47 may fill only null modality/workload from a valid contract-
+  -- compatible course, and freezes the resulting values in the contract.
   insert into public.crm_leads(lead_code, person_id, stage_id, owner_user_id, status, temperature, created_by, updated_by)
     values ('SMOKE-CONTRACT-LEGACY-INCOMPLETE', v_person, v_stage, v_user, 'WON', 'HOT', v_user, v_user)
     returning id into v_legacy_incomplete_lead;
@@ -254,7 +255,7 @@ begin
     payment_method, installments, commercial_notes, created_by, updated_by
   ) select
     'VND-SMOKE-LEGACY-INCOMPLETE', v_legacy_incomplete_lead, person_id, student_id, course_id,
-    course_name_snapshot, course_price_snapshot, null, null, seller_user_id, sale_date, gross_value,
+    null, course_price_snapshot, null, null, seller_user_id, sale_date, gross_value,
     discount_value, payment_method, installments, commercial_notes, created_by, updated_by
   from public.sales where id=v_sale returning id into v_legacy_incomplete_sale;
   begin
