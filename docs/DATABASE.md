@@ -490,8 +490,34 @@ docs/DATABASE.md
   smoke passed`, `BEGIN`/`DO`/`ROLLBACK`, exit code zero. Depois do rollback:
   `contracts=0`, `contract_items=0`, `contract_documents=0`, `enrollments=0`,
   `temporary_roles=0`. O SHA da migration 46 foi conferido antes da execução.
-- A migration 46 e o PR #39 permanecem intactos. A correção será integrada
-  somente após aprovação expressa; Production não foi alterada.
+- Integração ao PR #39 por `fast-forward` a partir de `adfecb3`: HEAD passou a
+  `8f3b366`, mantendo a migration 46 byte-idêntica. O SHA canonical do blob da
+  migration 47 executado no CI é
+  `a7e3e182b4f645fc91ae985531e2005c6e79930d764410bf060be552c7a7aad2` (o
+  checkout Windows converte CRLF e produz `bb2fa74407fa6ff4aa7588e318bf31bb1c10646c4d6b5ca178e7ad0c3438d282`).
+- Validação conjunta em banco efêmero (run `46658559053`): as 47 migrations
+  foram aplicadas em ordem (`migrations=47`, `migration_46=1`, `migration_47=1`,
+  `last_version=20261130120000`) sobre baseline sintético
+  `sales=15`, `contracts=12`, status `DRAFT:2,PENDING_SIGNATURE:4,SIGNED:6`.
+  Os três smokes rodaram no mesmo banco com `ON_ERROR_STOP=1`: 4.8
+  (`smoke48_exit=0`, `contract snapshot writer smoke passed`), 4.6.3
+  (`smoke463_exit=0`, `contract snapshot compatibility static smoke passed` e
+  `commercial Sale RPC static smoke passed`) e 4.10
+  (`smoke410_exit=0`, `legacy contract compatibility smoke passed`). Todos
+  emitiram `BEGIN`/`ROLLBACK`, nenhum `COMMIT`, nenhum warning de arquivo
+  ignorado e os deltas de integridade final foram idênticos ao baseline.
+- Para manter a asserção 4.6.3 compatível com a regra da 47, o cenário LEGACY
+  incompleto passou a usar nome de curso em branco — ainda rejeitado — enquanto
+  a ausência de modalidade/carga é coberta pelo fallback controlado do smoke
+  4.10. O guard comercial original permanece inalterado.
+- Limitação de auditoria: o evento `contracts.created` registra `course_ids`,
+  `item_count` e snapshots, mas não identifica se um item LEGACY veio de
+  snapshots explícitos ou do fallback controlado do catálogo. A correção não
+  altera esse contrato documental. Recomendação aditiva, fora deste escopo:
+  incluir `items_source` (`SALE_ITEM`, `LEGACY_SNAPSHOT`,
+  `LEGACY_CATALOG_FALLBACK`) no metadata do evento em migration futura.
+- Production não foi alterada: sem `db push`, sem aplicação das migrations 46/47
+  no projeto linked, sem deploy de Edge Function e sem merge na `main`.
 
 ## Cuidado com db reset remoto
 
