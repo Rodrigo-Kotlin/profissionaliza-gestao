@@ -23,8 +23,9 @@ habilitada e confirmada.
   `age-keygen` estão ausentes. Nenhum componente foi instalado
   automaticamente.
 
-Até que BitLocker e as ferramentas pendentes sejam configurados, o estado é
-`BACKUP_KIT_REQUIRES_CORRECTIONS`, não `BACKUP_KIT_READY_FOR_FIRST_EXECUTION`.
+Até que um volume BitLocker ou VeraCrypt seja configurado e as ferramentas
+pendentes sejam instaladas, o estado é `BACKUP_KIT_REQUIRES_CORRECTIONS`, não
+`BACKUP_KIT_READY_FOR_FIRST_EXECUTION`.
 
 ## Etapa 03 — preparação do Windows
 
@@ -45,6 +46,101 @@ Diagnóstico local realizado sem acesso ao Supabase:
 
 Nenhuma instalação, alteração de BitLocker, geração de chave ou conexão
 externa foi realizada.
+
+## Etapa 05 — plano de instalação e container V:
+
+Diagnóstico atualizado: D: continua com aproximadamente 554,4 GB livres; V:
+não existe e VeraCrypt não está instalado. O diretório de backup continua
+vazio e protegido por ACL.
+
+### Instalação controlada — não executada
+
+Após autorização específica, instalar e validar separadamente:
+
+```powershell
+winget install --id Microsoft.PowerShell --source winget
+winget install --id PostgreSQL.PostgreSQL.17 --source winget
+winget install --id FiloSottile.age --source winget
+```
+
+VeraCrypt deve ser baixado somente da página oficial, com verificação da
+assinatura PGP e do SHA-256/SHA-512 do instalador. Não foi usado `winget` para
+VeraCrypt nem executado instalador.
+
+Validação posterior obrigatória:
+
+```powershell
+pwsh --version
+pg_dump --version
+pg_dumpall --version
+pg_restore --version
+psql --version
+age --version
+age-keygen --version
+veracrypt.exe /version
+```
+
+Os clientes PostgreSQL devem ser 17.x, compatíveis com o PostgreSQL 17.11 do
+Supabase. Não é necessário instalar o servidor PostgreSQL local.
+
+### Dimensionamento sem acesso a Production
+
+Nenhum tamanho real foi calculado porque a medição do banco e do Storage ainda
+não foi autorizada. A fórmula de planejamento é:
+
+```text
+container >= 1,25 × (retenção × tamanho_do_arquivo_age
+                     + maior_staging_simultâneo
+                     + manifests/logs/restore-tests)
+```
+
+Para 30 diários + 12 semanais + 12 mensais, usar 54 cópias como cenário
+conservador. O tamanho do arquivo `.age` deve ser medido após uma execução
+autorizada; o staging deve considerar dumps, arquivos físicos do Storage,
+TAR e arquivo plaintext temporário. O espaço livre de D: não é tratado como
+tamanho automaticamente aprovado.
+
+### Container planejado
+
+Proposta não executada:
+
+```text
+Arquivo: D:\BackupContainers\profissionaliza-prod.hc
+Montagem: V:
+Destino: V:\Backups\profissionaliza-gestao
+Sistema interno: NTFS
+```
+
+O arquivo-container deve ser fixo, com tamanho aprovado após a medição, e não
+deve sobrescrever nem formatar D:. V: deve ser montado antes do processo e
+desmontado depois. Em desligamento inesperado, deve-se remontar somente após
+verificar a integridade do volume; nunca usar reparo destrutivo sem cópia.
+
+O container não deve ser montado automaticamente pelo Task Scheduler até que
+a custódia da senha/keyfile esteja resolvida. O guard VeraCrypt exige que a
+letra de destino apareça na listagem do executável VeraCrypt.
+
+### Segunda cópia
+
+Planejar cópia posterior somente dos arquivos `.age` e manifests para HD
+externo criptografado, com ACL restrita e retenção independente. A cópia não
+será feita nesta etapa. O container em D: sozinho não cobre falha física,
+corrupção ou perda da unidade.
+
+### Testes sintéticos autorizáveis
+
+Depois da instalação e montagem manual, executar somente com dados fictícios:
+
+1. Montar V: e confirmar a listagem VeraCrypt.
+2. Criar um arquivo sintético sem dados pessoais.
+3. Gerar chave age descartável em diretório temporário protegido.
+4. Compactar, criptografar, descriptografar e comparar SHA-256.
+5. Executar `tar -tzf` e `pg_restore --list` sobre um dump fictício.
+6. Simular falhas de ferramenta, credencial e volume desmontado.
+7. Confirmar remoção do staging e ausência de `SUCCESS.json` em falhas.
+8. Desmontar V: e confirmar que o destino deixa de estar acessível.
+
+Esses testes não comprovam `BACKUP_VERIFIED` nem `RESTORE_PASS`.
 
 ### Procedimento aprovado somente após autorização
 
@@ -167,7 +263,7 @@ plaintext durante a exportação.
 | --- | --- |
 | `scripts/backup/Invoke-IndependentBackup.ps1` | Exporta, inventaria Storage/Edge e cria arquivo `age` criptografado |
 | `scripts/backup/Test-IndependentBackup.ps1` | Valida SHA-256, descriptografa e testa a estrutura sem conectar a banco |
-| `scripts/backup/Register-IndependentBackupTask.ps1` | Prepara agendamento semanal |
+| `scripts/backup/Register-IndependentBackupTask.ps1` | Prepara agendamento diário às 02:00 |
 
 Todos exigem `-Execute`. Sem essa opção, falham deliberadamente para impedir
 execução acidental.
@@ -199,8 +295,8 @@ O script recusa diretórios dentro do Git. O arquivo criptografado contém:
 - manifesto do bucket e cópia dos objetos de `contract-documents`;
 - metadados do backup.
 
-O script recusa execução quando D: não está totalmente criptografada e com
-proteção BitLocker ativa. Falhas removem staging, arquivo plaintext e
+O script recusa execução quando o provedor selecionado não comprova a
+criptografia do volume de destino. Falhas removem staging, arquivo plaintext e
 artefatos parciais; `SUCCESS.json` só é criado após descriptografia de
 verificação, leitura do tar, hash SHA-256 e conclusão de todas as etapas.
 
