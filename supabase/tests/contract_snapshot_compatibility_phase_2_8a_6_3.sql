@@ -255,7 +255,7 @@ begin
     payment_method, installments, commercial_notes, created_by, updated_by
   ) select
     'VND-SMOKE-LEGACY-INCOMPLETE', v_legacy_incomplete_lead, person_id, student_id, course_id,
-    null, course_price_snapshot, null, null, seller_user_id, sale_date, gross_value,
+    '', course_price_snapshot, null, null, seller_user_id, sale_date, gross_value,
     discount_value, payment_method, installments, commercial_notes, created_by, updated_by
   from public.sales where id=v_sale returning id into v_legacy_incomplete_sale;
   begin
