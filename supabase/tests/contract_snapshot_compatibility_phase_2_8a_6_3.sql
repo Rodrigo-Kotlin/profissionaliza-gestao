@@ -209,7 +209,7 @@ begin
     raise exception 'Incomplete commercial sale was accepted';
   exception when others then
     v_error:=sqlerrm;
-    if v_error not like '%Commercial sale academic snapshots are incomplete%' then raise; end if;
+    if v_error not like '%Commercial sale snapshots are incomplete%' then raise; end if;
   end;
 
   insert into public.sales(
