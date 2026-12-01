@@ -8,9 +8,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$AgeRecipient,
   [string]$PowerShell = 'pwsh.exe',
-  [string]$Schedule = 'Weekly',
-  [string]$DayOfWeek = 'Sunday',
-  [string]$Time = '03:00',
+  [string]$Time = '02:00',
   [switch]$Execute
 )
 
@@ -29,9 +27,9 @@ if ([IO.Path]::GetFullPath($BackupRoot).StartsWith(
 $action = New-ScheduledTaskAction -Execute $PowerShell -Argument (
   "-NoLogo -NoProfile -NonInteractive -File `"$BackupScript`" " +
   "-BackupRoot `"$BackupRoot`" -AgeRecipient `"$AgeRecipient`" " +
-  '-Execute -ConfirmProductionReadOnly'
+  '-IncludeManagedSchemas -Execute -ConfirmProductionReadOnly'
 )
-$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $DayOfWeek -At $Time
+$trigger = New-ScheduledTaskTrigger -Daily -At $Time
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
   -Settings $settings -Description 'Encrypted independent Supabase backup; secrets come from protected environment.' `

@@ -10,7 +10,8 @@ param(
   [string]$AgeIdentityFile,
 
   [string]$WorkRoot = (Join-Path $env:TEMP 'profissionaliza-backup-test'),
-  [switch]$Execute
+  [switch]$Execute,
+  [switch]$PreserveExtracted
 )
 
 Set-StrictMode -Version Latest
@@ -56,10 +57,52 @@ try {
   if ($null -eq $rolesFile) {
     throw 'roles.sql was not found in the extracted archive.'
   }
+  $metadataFile = Get-ChildItem -Path $extract -Filter 'backup-metadata.json' -Recurse -File |
+    Select-Object -First 1
+  $storageManifestFile = Get-ChildItem -Path $extract -Filter 'storage-manifest.json' -Recurse -File |
+    Select-Object -First 1
+  if ($null -eq $metadataFile -or $null -eq $storageManifestFile) {
+    throw 'Backup metadata or Storage manifest is missing.'
+  }
+  $metadata = Get-Content $metadataFile.FullName -Raw | ConvertFrom-Json
+  foreach ($required in @('public-and-migrations.dump', 'public-and-migrations-schema.dump')) {
+    if (-not (Get-ChildItem -Path $extract -Filter $required -Recurse -File)) {
+      throw "Required database dump is missing: $required"
+    }
+  }
+  if ($metadata.managed_schemas -and
+      -not (Get-ChildItem -Path $extract -Filter 'managed-auth-storage.dump' -Recurse -File)) {
+    throw 'Managed schema dump is marked enabled but is missing.'
+  }
+  $storageManifest = @(Get-Content $storageManifestFile.FullName -Raw | ConvertFrom-Json)
+  $storageRoot = Join-Path $storageManifestFile.DirectoryName 'storage'
+  $storageRootFull = [IO.Path]::GetFullPath($storageRoot).TrimEnd('\') + '\'
+  foreach ($object in $storageManifest) {
+    $path = Join-Path $storageRoot ($object.path.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    if (-not [IO.Path]::GetFullPath($path).StartsWith(
+        $storageRootFull, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "Unsafe Storage object path rejected: $($object.path)"
+    }
+    if (-not (Test-Path $path -PathType Leaf)) {
+      throw "Storage object is missing: $($object.path)"
+    }
+    $item = Get-Item $path
+    if ($item.Length -ne [int64]$object.bytes) {
+      throw "Storage size mismatch: $($object.path)"
+    }
+    $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $object.sha256) {
+      throw "Storage SHA-256 mismatch: $($object.path)"
+    }
+  }
   Write-Output 'ARCHIVE_INTEGRITY_PASS'
-  Write-Output "Extracted validation directory: $extract"
+  if ($PreserveExtracted) {
+    Write-Output "Extracted validation directory preserved: $extract"
+  }
   Write-Output 'No database connection or external restore was performed.'
 } finally {
-  # Keep the extracted directory only when the operator explicitly needs it.
+  if (-not $PreserveExtracted) {
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+  }
   Remove-Item -Force $decrypted -ErrorAction SilentlyContinue
 }

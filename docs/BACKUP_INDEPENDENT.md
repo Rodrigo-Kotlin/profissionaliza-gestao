@@ -5,6 +5,50 @@ serviço pago de backups do Supabase. Ele **não foi executado** nesta etapa.
 
 Projeto-alvo: `epjshcgsjvrydwuyqixi`.
 
+## Etapa 02 — diagnóstico local
+
+Verificação realizada sem conexão ao Supabase e sem leitura de documentos:
+
+- D: existe, é NTFS, saudável, com aproximadamente **928.8 GB** totais e
+  **554.4 GB** livres.
+- D: está **FullyDecrypted**, com BitLocker `Off` e 0% de criptografia.
+Portanto, a primeira execução está bloqueada até a proteção do volume ser
+habilitada e confirmada.
+- `D:\Backups\profissionaliza-gestao` está fora do repositório Git.
+- As pastas `backups`, `logs`, `manifests` e `restore-tests` foram criadas com
+  ACL protegida, sem herança, limitada à conta operacional atual,
+  Administrators e SYSTEM.
+- Supabase CLI `2.109.1` e `tar` estão disponíveis.
+- PowerShell 7, `pg_dump`, `pg_dumpall`, `pg_restore`, `psql`, `age` e
+  `age-keygen` estão ausentes. Nenhum componente foi instalado
+  automaticamente.
+
+Até que BitLocker e as ferramentas pendentes sejam configurados, o estado é
+`BACKUP_KIT_REQUIRES_CORRECTIONS`, não `BACKUP_KIT_READY_FOR_FIRST_EXECUTION`.
+
+Após autorização formal e definição da custódia da chave de recuperação, um
+administrador poderá habilitar BitLocker em D: com a política corporativa
+aprovada (por exemplo, `Enable-BitLocker` com XTS-AES e escrow da recovery key).
+Esse comando não foi executado. A chave de recuperação deve ser armazenada
+separadamente; sem ela, não há garantia de acesso ao backup em caso de falha
+do computador.
+
+### Instalação pendente — somente após aprovação
+
+Não foram executados comandos de instalação. Após aprovação do responsável,
+instalar somente fontes oficiais e validar os binários por versão/hash:
+
+1. PowerShell 7 pelo instalador oficial da Microsoft.
+2. PostgreSQL 17 **Command Line Tools** pelo instalador oficial PostgreSQL/
+   EDB ou distribuição corporativa aprovada; não é necessário instalar o
+   servidor local.
+3. `age`/`age-keygen` por release oficial do projeto `FiloSottile/age`,
+   armazenando os executáveis em diretório protegido e validando o checksum.
+4. Manter `tar` do Windows e Supabase CLI já disponíveis.
+
+Após a instalação, confirmar `pg_dump --version`/`pg_restore --version` como
+PostgreSQL 17.x, `pwsh --version` como PowerShell 7.x e `age --version`.
+
 ## Ferramentas gratuitas necessárias
 
 - PostgreSQL 17 client tools: `pg_dump`, `pg_dumpall`, `pg_restore`, `psql`.
@@ -14,7 +58,10 @@ Projeto-alvo: `epjshcgsjvrydwuyqixi`.
 - `tar` disponível no Windows.
 - Windows Task Scheduler.
 
-Docker/Podman não são necessários nem utilizados.
+Docker/Podman não são necessários nem utilizados. Para a configuração
+hardened da unidade D:, o volume deve estar protegido por BitLocker antes da
+primeira execução; criptografar apenas o arquivo final não protege o staging
+plaintext durante a exportação.
 
 ## Arquivos preparados
 
@@ -33,10 +80,13 @@ O diretório deve ficar fora do repositório, por exemplo:
 
 ```text
 D:\Backups\profissionaliza-gestao\
-  epjshcgsjvrydwuyqixi-YYYYMMDD-HHMMSS\
-    epjshcgsjvrydwuyqHHMMSS.tar.gz.age
-    manifest.json
-    SUCCESS.json
+  backups\epjshcgsjvrydwuyqixi-YYYYMMDD-HHMMSS\
+    epjshcgsjvrydwuyqixi-YYYYMMDD-HHMMSS.tar.gz.age
+  manifests\
+    epjshcgsjvrydwuyqixi-YYYYMMDD-HHMMSS.json
+    epjshcgsjvrydwuyqixi-YYYYMMDD-HHMMSS.SUCCESS.json
+  logs\
+  restore-tests\
 ```
 
 O script recusa diretórios dentro do Git. O arquivo criptografado contém:
@@ -50,6 +100,11 @@ O script recusa diretórios dentro do Git. O arquivo criptografado contém:
 - nomes e timestamps de secrets, sem valores;
 - manifesto do bucket e cópia dos objetos de `contract-documents`;
 - metadados do backup.
+
+O script recusa execução quando D: não está totalmente criptografada e com
+proteção BitLocker ativa. Falhas removem staging, arquivo plaintext e
+artefatos parciais; `SUCCESS.json` só é criado após descriptografia de
+verificação, leitura do tar, hash SHA-256 e conclusão de todas as etapas.
 
 `auth` e `storage` são tratados separadamente porque são schemas gerenciados
 do Supabase. A restauração desses schemas deve ocorrer somente em ambiente
@@ -134,12 +189,18 @@ pwsh .\scripts\backup\Register-IndependentBackupTask.ps1 `
   -Execute
 ```
 
-O Task Scheduler deve executar com uma conta operacional que tenha:
+O Task Scheduler está preparado para execução diária às 02:00 e deve executar
+com uma conta operacional que tenha:
 
 - acesso ao diretório de backup;
 - acesso às ferramentas PostgreSQL e `age`;
 - credenciais protegidas disponíveis no contexto da tarefa;
 - nenhum privilégio administrativo desnecessário.
+
+Antes do registro, deve ser definido como a tarefa carregará
+`SUPABASE_DB_URL`, `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sem gravá-los
+em texto claro. O script de registro não cria nem configura esse mecanismo.
+O registro da tarefa ainda não foi realizado.
 
 Antes do registro, deve ser definido como a tarefa carregará
 `SUPABASE_DB_URL`, `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sem gravá-los
@@ -157,8 +218,10 @@ pwsh .\scripts\backup\Test-IndependentBackup.ps1 `
   -Execute
 ```
 
-Isso verifica SHA-256, descriptografia, integridade do tar e leitura dos dumps
-por `pg_restore`. Não restaura dados.
+Isso verifica SHA-256, descriptografia, integridade do tar, leitura dos dumps
+por `pg_restore` e os hashes dos objetos do Storage. Por padrão, remove todo
+o conteúdo extraído ao finalizar. Não restaura dados e não declara
+`RESTORE_PASS`.
 
 Uma restauração posterior deve usar um projeto PostgreSQL/Supabase isolado,
 explicitamente diferente de `epjshcgsjvrydwuyqixi`, e validar:

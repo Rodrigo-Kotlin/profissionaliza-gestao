@@ -43,6 +43,30 @@ function Assert-ExternalPath([string]$Path) {
   return $full
 }
 
+function Protect-Directory([string]$Path) {
+  New-Item -ItemType Directory -Force -Path $Path | Out-Null
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  foreach ($principal in @($identity, 'BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM')) {
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $principal, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'
+    )
+    $acl.AddAccessRule($rule)
+  }
+  Set-Acl -Path $Path -AclObject $acl
+}
+
+function Assert-BitLocker([string]$Path) {
+  if ([IO.Path]::GetPathRoot($Path) -ne 'D:\') {
+    throw "BackupRoot must be on D: for this hardened configuration: $Path"
+  }
+  $volume = Get-BitLockerVolume -MountPoint 'D:' -ErrorAction Stop
+  if ($volume.VolumeStatus -ne 'FullyEncrypted' -or $volume.ProtectionStatus -ne 'On') {
+    throw 'D: must be fully encrypted and BitLocker protection must be On before backup execution.'
+  }
+}
+
 function Get-Header([string]$Value) {
   return @{
     apikey        = $Value
@@ -114,15 +138,25 @@ Require-Command 'tar'
 Require-Command 'age'
 
 $root = Assert-ExternalPath $BackupRoot
+Assert-BitLocker $root
+$backupRoot = Join-Path $root 'backups'
+$manifestRoot = Join-Path $root 'manifests'
+$logRoot = Join-Path $root 'logs'
+Protect-Directory $backupRoot
+Protect-Directory $manifestRoot
+Protect-Directory $logRoot
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$runRoot = Join-Path $root "$ProjectRef-$timestamp"
+$runRoot = Join-Path $backupRoot "$ProjectRef-$timestamp"
 $staging = Join-Path $runRoot 'staging'
 $archivePlain = Join-Path $runRoot "$ProjectRef-$timestamp.tar.gz"
 $archiveEncrypted = "$archivePlain.age"
-$manifestPath = Join-Path $runRoot 'manifest.json'
-$completePath = Join-Path $runRoot 'SUCCESS.json'
+$manifestPath = Join-Path $manifestRoot "$ProjectRef-$timestamp.json"
+$completePath = Join-Path $manifestRoot "$ProjectRef-$timestamp.SUCCESS.json"
+$logPath = Join-Path $logRoot "$ProjectRef-$timestamp.status.json"
+$verificationPlain = $null
 
-New-Item -ItemType Directory -Force -Path $staging | Out-Null
+Protect-Directory $runRoot
+Protect-Directory $staging
 $headers = Get-Header $env:SUPABASE_SERVICE_ROLE_KEY
 
 try {
@@ -134,14 +168,14 @@ try {
   )
 
   Invoke-Native 'pg_dump' @(
-    '--format=custom', '--compress=9', '--no-owner', '--no-privileges',
+    '--format=custom', '--compress=9',
     '--schema=public', '--schema=supabase_migrations',
     '--file', (Join-Path $staging 'public-and-migrations.dump'),
     $DatabaseUrl
   )
 
   Invoke-Native 'pg_dump' @(
-    '--format=custom', '--compress=9', '--no-owner', '--no-privileges',
+    '--format=custom', '--compress=9',
     '--schema-only', '--schema=public', '--schema=supabase_migrations',
     '--file', (Join-Path $staging 'public-and-migrations-schema.dump'),
     $DatabaseUrl
@@ -149,7 +183,7 @@ try {
 
   if ($IncludeManagedSchemas) {
     Invoke-Native 'pg_dump' @(
-      '--format=custom', '--compress=9', '--no-owner', '--no-privileges',
+      '--format=custom', '--compress=9',
       '--schema=auth', '--schema=storage',
       '--file', (Join-Path $staging 'managed-auth-storage.dump'),
       $DatabaseUrl
@@ -176,8 +210,6 @@ try {
     Set-Content -Encoding utf8 (Join-Path $staging 'secret-names-only.json')
 
   $objects = @(Get-StorageObjects -Url $SupabaseUrl -Headers $headers -BucketName $Bucket)
-  $objects | ConvertTo-Json -Depth 10 |
-    Set-Content -Encoding utf8 (Join-Path $staging 'storage-manifest.json')
   $storageDir = Join-Path $staging 'storage'
   New-Item -ItemType Directory -Force -Path $storageDir | Out-Null
   $storageRoot = [IO.Path]::GetFullPath($storageDir).TrimEnd('\') + '\'
@@ -197,7 +229,13 @@ try {
       -Uri "$SupabaseUrl/storage/v1/object/authenticated/$Bucket/$encodedPath" `
       -Headers $headers `
       -OutFile $destination
+    $object | Add-Member -NotePropertyName bytes -NotePropertyValue (Get-Item $destination).Length
+    $object | Add-Member -NotePropertyName sha256 -NotePropertyValue (
+      (Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    )
   }
+  ConvertTo-Json -InputObject @($objects) -Depth 10 |
+    Set-Content -Encoding utf8 (Join-Path $staging 'storage-manifest.json')
 
   $metadata = [ordered]@{
     project_ref       = $ProjectRef
@@ -216,6 +254,10 @@ try {
   Invoke-Native 'tar' @('-czf', $archivePlain, '-C', $parent, $leaf)
   Invoke-Native 'age' @('-r', $AgeRecipient, '-o', $archiveEncrypted, $archivePlain)
   Remove-Item -Force $archivePlain
+  $verificationPlain = Join-Path $runRoot 'verification.tar.gz'
+  Invoke-Native 'age' @('-d', '-o', $verificationPlain, $archiveEncrypted)
+  Invoke-Native 'tar' @('-tzf', $verificationPlain)
+  Remove-Item -Force $verificationPlain
 
   $hash = (Get-FileHash $archiveEncrypted -Algorithm SHA256).Hash.ToLowerInvariant()
   $manifest = [ordered]@{
@@ -231,12 +273,27 @@ try {
   $manifest | ConvertTo-Json | Set-Content -Encoding utf8 $manifestPath
   $manifest | ConvertTo-Json | Set-Content -Encoding utf8 $completePath
   Remove-Item -Recurse -Force $staging
+  [ordered]@{
+    status = 'SUCCESS'
+    project_ref = $ProjectRef
+    generated_at_utc = $metadata.generated_at_utc
+    archive = (Split-Path -Leaf $archiveEncrypted)
+  } | ConvertTo-Json | Set-Content -Encoding utf8 $logPath
 
   Write-Output "Independent backup completed: $archiveEncrypted"
   Write-Output "Manifest: $manifestPath"
 } catch {
   Remove-Item -Force $archivePlain -ErrorAction SilentlyContinue
+  Remove-Item -Force $archiveEncrypted -ErrorAction SilentlyContinue
+  Remove-Item -Force $verificationPlain -ErrorAction SilentlyContinue
   Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
+  Remove-Item -Force $manifestPath -ErrorAction SilentlyContinue
   Remove-Item -Force $completePath -ErrorAction SilentlyContinue
+  [ordered]@{
+    status = 'FAILED'
+    project_ref = $ProjectRef
+    generated_at_utc = (Get-Date).ToUniversalTime().ToString('o')
+    error_type = $_.Exception.GetType().FullName
+  } | ConvertTo-Json | Set-Content -Encoding utf8 $logPath
   throw
 }
